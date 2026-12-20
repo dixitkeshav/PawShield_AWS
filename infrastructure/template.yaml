@@ -112,8 +112,6 @@ Resources:
         Variables:
           TABLE_NAME: !Ref Inventory
           EVIDENCE_BUCKET: !Ref Evidence
-          COGNITO_CLIENT_ID: !Ref WebClient
-          COGNITO_LOGIN_URL: !Sub 'https://${LoginDomain}.auth.${AWS::Region}.amazoncognito.com'
       Policies:
         - Statement:
             - Effect: Allow
@@ -138,14 +136,6 @@ Resources:
             ApiId: !Ref Api
             Path: /api/evidence/{id}/download
             Method: GET
-        Home:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref Api
-            Path: /
-            Method: GET
-            Auth:
-              Authorizer: NONE
         Health:
           Type: HttpApi
           Properties:
@@ -232,5 +222,7 @@ Outputs:
     Value: !Ref Users
   UserPoolClientId:
     Value: !Ref WebClient
+  CognitoLoginUrl:
+    Value: !Sub 'https://${LoginDomain}.auth.${AWS::Region}.amazoncognito.com'
   EvidenceBucket:
     Value: !Ref Evidence

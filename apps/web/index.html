@@ -2,24 +2,34 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PawShield AI</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f5f2e9;color:#20362a;font:16px system-ui}main{max-width:1000px;margin:auto;padding:clamp(16px,5vw,64px)}h1{font-size:clamp(2rem,7vw,4.5rem);margin:.25em 0}nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0}button{background:#214936;color:white;border:0;border-radius:8px;padding:10px 14px;font:inherit;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #ae790e}article,form{background:#fffdf7;border:1px solid #d9ded1;border-radius:14px;padding:20px;margin:10px 0}label{display:grid;gap:5px;margin:10px 0}input,select,textarea{font:inherit;padding:8px;border:1px solid #788e80;border-radius:6px;width:100%}pre{white-space:pre-wrap}small{color:#6b4c10}article button{margin:4px}
+:root{color-scheme:light;--ink:#18332b;--muted:#4e645b;--paper:#f4f4ea;--surface:#fffef8;--border:#d6dfd5;--green:#245545;--lime:#def0b6;--amber:#f5e4bd}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{width:min(1120px,100% - 36px);margin:auto;padding-bottom:44px}.masthead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:20px 0}.brand{font-weight:800;letter-spacing:-.035em;font-size:1.3rem}.wordmark{display:inline-grid;place-items:center;width:30px;height:30px;margin-right:8px;background:var(--lime);border-radius:8px;color:var(--ink)}small{color:var(--muted);font-weight:650;text-align:right}.hero{background:#163b30;color:#fffef8;border-radius:24px;padding:clamp(24px,6vw,68px);display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,.36fr);gap:28px;align-items:end}.hero h1{font:600 clamp(2.3rem,6.2vw,5rem)/.98 Georgia,serif;letter-spacing:-.045em;margin:0 0 18px;max-width:13ch}.hero p{margin:0;max-width:51ch;color:#e1eee4}.hero-mark{border-top:1px solid #9eb6a4;padding-top:12px;color:var(--lime);font-weight:700}.hero-mark span{display:block;color:#e1eee4;font-size:.86rem;font-weight:400}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:18px 0;border-bottom:1px solid var(--border);margin-bottom:22px}button{border:1px solid transparent;background:var(--green);color:white;border-radius:9px;padding:9px 15px;font:inherit;font-weight:650;cursor:pointer;min-height:44px}button:hover{filter:brightness(.9)}nav button,.secondary{background:var(--surface);border-color:var(--border);color:var(--ink)}nav button[aria-pressed=true]{background:var(--lime);border-color:#8ca56b}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #a56b00;outline-offset:2px}a{color:var(--green);font-weight:700}
+#status{overflow-wrap:anywhere}#status:empty{display:none}#status:not(:empty){background:var(--amber);padding:10px 14px;border-radius:9px}.report-layout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:18px;align-items:start}article,form{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:clamp(16px,3vw,25px);min-width:0}article{margin:12px 0}h2,h3,p{margin:0 0 12px}h2,h3{line-height:1.2}h2{font-size:1.65rem;letter-spacing:-.035em}.muted{color:var(--muted)}.fields,.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.metric{border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface);color:var(--muted)}.metric strong{display:block;color:var(--ink);font-size:1.6rem}.badge{display:inline-block;background:var(--lime);color:var(--ink);padding:3px 9px;border-radius:16px;font-size:.85rem;font-weight:700;margin-bottom:10px}.badge[data-state=new],.badge[data-state=pending_verification]{background:var(--amber)}label{display:grid;gap:5px;margin:0 0 12px;font-weight:650}input,select,textarea{font:inherit;color:var(--ink);padding:8px 10px;border:1px solid #82978a;border-radius:8px;width:100%;min-height:44px;background:white}textarea{min-height:85px;resize:vertical}article button,article a{margin:0 8px 8px 0}.matches{border-top:1px solid var(--border);padding-top:14px;margin-top:10px}.match{padding:12px;border-radius:10px;background:#eef4e5;margin:8px 0}.match p{margin:3px 0}.match button{margin-top:8px}.match summary{cursor:pointer}
+@media(max-width:660px){.hero,.report-layout{grid-template-columns:minmax(0,1fr)}.hero{gap:20px}.hero-mark{display:none}nav button{flex:1 1 110px}small{font-size:.73rem}.metrics{gap:5px}.metric{font-size:.78rem;padding:8px}}
+@media(max-width:380px){.fields{grid-template-columns:minmax(0,1fr)}}
 </style>
 <main>
-<small>FICTIONAL JAIPUR DEMO · ShelterGrid</small><h1>PawShield AI</h1>
-<p>Coordinate winter supplies for community animals, from the first report through verified delivery.</p>
-<nav><button id="report">Report animal</button><button id="coordinator">Coordinator dashboard</button><button id="volunteer">Help as volunteer</button></nav>
-<p id="status" role="status"></p><section id="content"></section>
+<header class="masthead"><div class="brand"><span class="wordmark" aria-hidden="true">P</span>PawShield AI</div><small>Fictional Jaipur demo</small></header>
+<section class="hero" aria-labelledby="page-title">
+<div><h1 id="page-title">Winter care for street animals</h1><p>Report an animal in need, match a shelter kit, and follow the delivery through verification.</p></div>
+<div class="hero-mark">ShelterGrid<span>Supply and volunteer matching</span></div>
+</section>
+<nav aria-label="PawShield workspaces"><button id="report" aria-controls="content">Report &amp; track</button><button id="coordinator" aria-controls="content">Coordinator</button><button id="volunteer" aria-controls="content">Volunteer</button></nav>
+<p id="status" role="status"></p><section id="content" aria-label="Current workspace"></section>
 </main>
+<script src="/config.js"></script>
 <script>
 const content = document.querySelector('#content'), status = document.querySelector('#status');
-const auth = window.PAWSHIELD_AUTH;
+const {apiUrl = '', auth} = window.PAWSHIELD_CONFIG;
 let session = null;
 const callback = location.origin + '/';
 const pendingKey = 'pawshield-oauth-request';
 const account = document.createElement('p');
 const signOut = document.createElement('button');
 if (auth) {
-  document.querySelector('small').textContent = 'PawShield on AWS · ShelterGrid';
+  document.querySelector('small').textContent = 'AWS demo · Jaipur';
   account.textContent = 'Choose a role to sign in.';
   signOut.textContent = 'Sign out';
   signOut.hidden = true;
@@ -86,7 +96,7 @@ async function openRole(role, view) {
 }
 const coordinator = 'demo-coordinator', volunteer = 'demo-volunteer';
 async function api(path, actor, method='GET', body) {
-  const response = await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json',...(actor && (auth ? {Authorization:'Bearer '+(session?.token || '')} : {'X-Demo-Actor':actor}))},body:JSON.stringify(body)});
+  const response = await fetch(apiUrl+'/api/'+path,{method,headers:{'Content-Type':'application/json',...(actor && (auth ? {Authorization:'Bearer '+(session?.token || '')} : {'X-Demo-Actor':actor}))},body:JSON.stringify(body)});
   const result = await response.json();
   if (!response.ok) throw Error(typeof result.detail==='string' ? result.detail : 'Check the form fields.');
   return result;
@@ -94,8 +104,29 @@ async function api(path, actor, method='GET', body) {
 function run(task) { return async () => { status.textContent='Loading…'; try {await task(); if(status.textContent==='Loading…') status.textContent='';} catch(error){status.textContent=error.message;} }; }
 function element(tag,text,parent=content) {const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;}
 function action(parent,label,task){element('button',label,parent).onclick=run(task);}
+function selectWorkspace(id) {
+  for (const button of document.querySelectorAll('nav button')) {
+    button.setAttribute('aria-pressed', String(button.id === id));
+  }
+}
+const stateNames = {new:'Needs review', pending_verification:'Awaiting verification', completed:'Verified'};
+function stateLabel(state) {return stateNames[state] || state.replaceAll('_',' ');}
+function badge(parent, state) {
+  const label = element('span',stateLabel(state),parent);
+  label.className='badge';
+  label.dataset.state=state;
+}
 function reporter() {
- content.innerHTML='<form id="new-case"><h2>Report an animal</h2><label>Animal<select name="species"><option>dog</option><option>cat</option><option>other</option></select></label><label>Approximate area<input name="area" required minlength="2"></label><label>Animal count<input name="count" type="number" min="1" max="100" value="1" required></label><label>Private latitude<input name="latitude" type="number" step="any" value="26.918" required></label><label>Private longitude<input name="longitude" type="number" step="any" value="75.805" required></label><label>Observations<textarea name="observations" maxlength="1000"></textarea></label><label>Observed condition<select name="flag"><option value="">Unknown</option><option value="exposed">Exposed to cold</option><option value="wet">Wet</option><option value="no_shelter">No shelter observed</option><option value="needs_human_review">Needs human review</option></select></label><button>Submit report</button></form><form id="track"><label>Tracking code<input name="code" required></label><button>Check status</button></form>';
+ selectWorkspace('report');
+ content.innerHTML = `<div class="report-layout">
+ <form id="new-case"><h2>Report an animal</h2>
+ <div class="fields"><label>Animal<select name="species"><option value="dog">Dog</option><option value="cat">Cat</option><option value="other">Other</option></select></label><label>Animal count<input name="count" type="number" min="1" max="100" value="1" required></label></div>
+ <label>Approximate area<input name="area" required minlength="2" maxlength="100" placeholder="Neighbourhood or landmark"></label>
+ <div class="fields"><label>Private latitude<input name="latitude" type="number" step="any" min="-90" max="90" value="26.918" required></label><label>Private longitude<input name="longitude" type="number" step="any" min="-180" max="180" value="75.805" required></label></div>
+ <label>Observed condition<select name="flag"><option value="">Unknown</option><option value="exposed">Exposed to cold</option><option value="wet">Wet</option><option value="no_shelter">No shelter observed</option><option value="needs_human_review">Needs human review</option></select></label>
+ <label>Observations<textarea name="observations" maxlength="1000" placeholder="Describe what you saw"></textarea></label><button>Submit report</button></form>
+ <form id="track"><h2>Track a case</h2><p class="muted">Enter the code from the report confirmation.</p><label>Tracking code<input name="code" required></label><button class="secondary">Check status</button></form>
+ </div>`;
  document.querySelector('#new-case').onsubmit=event=>{event.preventDefault();run(async()=>{
    const {flag,count,latitude,longitude,...rest}=Object.fromEntries(new FormData(event.target));
    const result=await api('cases',null,'POST',{...rest,count:Number(count),latitude:Number(latitude),longitude:Number(longitude),flags:flag?[flag]:[]});
@@ -104,24 +135,55 @@ function reporter() {
  })();};
  document.querySelector('#track').onsubmit=event=>{event.preventDefault();run(async()=>{
    const result=await api('cases/'+encodeURIComponent(new FormData(event.target).get('code')));
-   status.textContent='Current status: '+result.status.replaceAll('_',' ');
+   status.textContent='Current status: '+stateLabel(result.status);
  })();};
 }
 async function dashboard(){
  const [cases,stock,metrics,tasks]=await Promise.all(['cases','resources','dashboard/metrics','assignments'].map(path=>api(path,coordinator)));
+ selectWorkspace('coordinator');
  content.replaceChildren();element('h2','Coordinator dashboard');
- element('p',metrics.completed+' verified deliveries · '+stock[0].available+' kits available · '+stock[0].reserved+' reserved');
+ const summary=element('div','');summary.className='metrics';
+ for(const [label,value] of [['Verified deliveries',metrics.completed],['Kits available',stock[0]?.available ?? 0],['Kits reserved',stock[0]?.reserved ?? 0]]) {
+   const metric=element('div','',summary);metric.className='metric';
+   element('strong',value,metric);element('span',label,metric);
+ }
+ cases.sort((a,b)=>(b.urgency ?? 0)-(a.urgency ?? 0));
  if(!cases.length) element('p','No reports received yet.');
  for(const c of cases){
-   const card=element('article','');element('h3',c.area+' · '+c.species,card);element('p',c.status.replaceAll('_',' ')+' · urgency '+c.urgency,card);
+   const card=element('article','');element('h3',c.area+' · '+c.species,card);badge(card,c.status);element('p','Priority score '+c.urgency,card).className='muted';
    if(c.observations)element('p',c.observations,card);
    if(c.status==='new') for(const decision of ['approved','duplicate','invalid']) action(card,decision,async()=>{await api('cases/'+c.id+'/review',coordinator,'PATCH',{status:decision});await dashboard();});
    if(c.status==='approved'||c.status==='offered') {
      action(card,'Preview allocation',async()=>{
        const result=await api('matches/preview',coordinator,'POST',{case_id:c.id});
-       element('pre',JSON.stringify(result,null,2),card);
+       card.querySelector('.matches')?.remove();
+       const panel=element('section','',card);panel.className='matches';
+       element('h3','ShelterGrid matches',panel);
+       if(!result.ranked.length)element('p','No feasible matches for this case.',panel);
+       const labels={suitability:'Suitability',distance:'Distance',availability:'Availability',reliability:'Reliability',capacity:'Capacity'};
+       for(const match of result.ranked) {
+         const row=element('div','',panel);row.className='match';
+         element('strong',match.resource_id+' · '+Math.round(match.score*100)+'/100',row);
+         element('p',match.volunteer_id+' · '+match.distance_km+' km · '+match.quantity+' units',row);
+         const detail=element('details','',row);
+         element('summary','Score breakdown',detail);
+         for(const [key,value] of Object.entries(match.components))element('p',labels[key]+' '+Math.round(value*100)+'%',detail);
+         for(const note of match.notes || [])element('p',note,detail);
+         action(row,'Offer this match',async()=>{
+           await api('assignments',coordinator,'POST',{case_id:c.id,resource_id:match.resource_id,volunteer_id:match.volunteer_id});
+           await dashboard();
+         });
+       }
+       if(result.rejected.length){
+         const detail=element('details','',panel);
+         element('summary',result.rejected.length+' ineligible pairings',detail);
+         for(const match of result.rejected)element('p',match.resource_id+' / '+match.volunteer_id+' — '+match.reasons.join('; '),detail);
+       }
      });
-     action(card,'Issue offer',async()=>{await api('assignments',coordinator,'POST',{case_id:c.id});await dashboard();});
+     // The local adapter can replace an expired offer when the coordinator issues it again.
+     if (!auth && c.status==='offered') action(card,'Replace expired offer',async()=>{
+       await api('assignments',coordinator,'POST',{case_id:c.id});await dashboard();
+     });
    }
    if(c.offer_id && ['offered','accepted','pending_verification'].includes(c.status)) {
      const task=tasks.find(t=>t.id===c.offer_id);
@@ -136,10 +198,10 @@ async function dashboard(){
  }
 }
 async function tasks(){
- const rows=await api('assignments',volunteer);content.replaceChildren();element('h2','My volunteer tasks');
+ const rows=await api('assignments',volunteer);selectWorkspace('volunteer');content.replaceChildren();element('h2','My volunteer tasks');
  if(!rows.length)element('p','No assignments yet.');
  for(const t of rows){
-   const card=element('article',''); element('h3',t.area,card);element('p',t.status.replaceAll('_',' '),card);
+   const card=element('article',''); element('h3',t.area,card);badge(card,t.status);
    if(t.status==='offered'){
      element('p','Offer expires '+new Date(t.expires_at*1000).toLocaleString(),card);
      for(const decision of ['accept','decline'])action(card,decision,async()=>{await api('assignments/'+t.id+'/'+decision,volunteer,'POST');await tasks();});

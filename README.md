@@ -44,8 +44,8 @@ Completion evidence currently consists of text notes.
 
 ## AWS deployment
 
-The SAM template packages the browser UI and workflow API with Lambda and API
-Gateway HTTP API. Cognito verifies the identity and groups on privileged calls.
+The frontend lives in apps/web and uses AWS Amplify Hosting.
+The backend lives in services and runs on Lambda behind API Gateway HTTP API. Cognito verifies the identity and groups on privileged calls.
 DynamoDB stores reports, offers, volunteers, stock and audit events. Acceptance
 updates the offer, reserves stock and appends its audit entry in one transaction.
 A narrow query index supports case lists and volunteer work queues. S3 keeps
@@ -53,21 +53,20 @@ evidence private and provides three-minute, size-limited upload and download
 links. Verified evidence refers to a specific object version. CloudWatch
 retains the Lambda execution logs for seven days.
 
-Use a configured AWS profile and explicit region. The makefile builds Linux
-x86-64 wheels for the Lambda Python runtime.
+From the repo root, use AWS CLI, SAM CLI, Python, and an authenticated AWS profile:
 
-```sh
-sam validate --template-file infrastructure/template.yaml --lint --region ap-south-1
-sam build --template-file infrastructure/template.yaml
-sam deploy --guided --region ap-south-1 --capabilities CAPABILITY_IAM
-```
+    bash scripts/deploy_aws.sh pawshield-deploy ap-south-1
 
-The API-hosted UI is the initial cloud interface. On the first deployment,
-set `AllowedOrigin` to `http://localhost:8000`. Once CloudFormation reports
-the `ApiUrl` output, redeploy the same stack with
-`--parameter-overrides AllowedOrigin=<ApiUrl>` so browser photo uploads from
-the hosted page are permitted by the S3 CORS policy. A deployment using a
-separate frontend should set the parameter to that frontend's origin. Create
+The script creates the frontend hosting stack first, then deploys the backend
+using the Amplify URL for API and S3 CORS and the Cognito callback. It publishes
+the HTML and a public config file containing the API URL and Cognito app client
+settings. There are no credentials in that file. The backend defaults to
+pawshield-demo so an existing stack in this region can retain its data. Pass a
+different backend stack name as the third argument only when the account and
+region do not already have the Cognito hosted domain reserved by this template.
+Use the Frontend URL printed at the end. The API URL serves API routes.
+
+Create
 a coordinator and a volunteer in the output Cognito user pool and assign
 each account to its corresponding group. Open the app and choose a role.
 Cognito handles first sign-in and temporary password changes, then redirects
@@ -77,7 +76,7 @@ to PawShield. Sign out to switch accounts. Use the volunteer's `sub` to seed the
 python3 -m scripts.seed_aws_demo --table TABLE_OUTPUT --region ap-south-1 --volunteer-sub COGNITO_SUB
 ```
 
-Open the output `ApiUrl`, create a fictional Jaipur dog case near
+Open the frontend URL, create a fictional Jaipur dog case near
 26.918, 75.805, then approve it with the coordinator account. Preview the
 allocation, issue the assignment, accept it with the volunteer account,
 submit notes and optionally upload a small PNG or JPEG, then verify from the
@@ -95,8 +94,6 @@ It does not verify real Cognito, browser-to-S3 uploads, IAM, or AWS quotas.
 - **EventBridge Scheduler** can run a cleanup job for offer expiry and send
   reminders through SNS. The current API disallows late acceptance and permits
   a coordinator to issue a replacement after the previous offer expires.
-- **Amplify Hosting** can host a production frontend with Cognito sign-in and
-  preview URLs when the UI moves beyond the single-file demo.
 - **AWS Budgets** can send alerts before credit is exhausted. Alerts are not
   spending limits. The template uses on-demand DynamoDB, HTTP API throttling,
   and short log retention. Review storage, traffic and resources after the demo.

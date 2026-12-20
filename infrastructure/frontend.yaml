@@ -1,0 +1,22 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: PawShield static frontend on Amplify Hosting
+Resources:
+  FrontendApp:
+    Type: AWS::Amplify::App
+    Properties:
+      Name: !Ref AWS::StackName
+      Platform: WEB
+  FrontendBranch:
+    Type: AWS::Amplify::Branch
+    Properties:
+      AppId: !GetAtt FrontendApp.AppId
+      BranchName: main
+      EnableAutoBuild: false
+      Stage: PRODUCTION
+Outputs:
+  FrontendUrl:
+    Value: !Sub 'https://main.${FrontendApp.DefaultDomain}'
+  AmplifyAppId:
+    Value: !GetAtt FrontendApp.AppId
+  AmplifyBranch:
+    Value: !GetAtt FrontendBranch.BranchName

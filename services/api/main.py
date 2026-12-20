@@ -67,6 +67,12 @@ def home():
     return FileResponse(Path(__file__).resolve().parents[2] / "apps/web/index.html")
 
 
+@app.get("/config.js")
+def frontend_config():
+    return FileResponse(Path(__file__).resolve().parents[2] / "apps/web/config.js",
+                        media_type="application/javascript")
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "mode": "local-demo"}

@@ -3,7 +3,6 @@ import json
 import os
 import time
 from decimal import Decimal
-from pathlib import Path
 from secrets import token_urlsafe
 from uuid import uuid4
 
@@ -281,14 +280,6 @@ def handler(event, context):
 
     method = event["requestContext"]["http"]["method"]
     path = event["rawPath"]
-    if method == "GET" and path == "/":
-        html = (Path(__file__).resolve().parents[2] / "apps/web/index.html").read_text()
-        auth = {"clientId": os.environ["COGNITO_CLIENT_ID"],
-                "loginUrl": os.environ["COGNITO_LOGIN_URL"]}
-        html = html.replace("<script>", f"<script>window.PAWSHIELD_AUTH={json.dumps(auth)};</script><script>", 1)
-        return {"statusCode":200,"headers":{"content-type":"text/html; charset=utf-8",
-                                            "cache-control":"no-store",
-                                            "x-content-type-options":"nosniff"},"body":html}
     if method == "GET" and path == "/api/health":
         return {"statusCode":200,"headers":{"content-type":"application/json"},
                 "body":json.dumps({"status":"ok","mode":"aws"})}
