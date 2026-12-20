@@ -11,11 +11,23 @@ Resources:
     Properties:
       AdminCreateUserConfig:
         AllowAdminCreateUserOnly: true
+  LoginDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Sub 'pawshield-demo-${AWS::AccountId}-${AWS::Region}'
+      UserPoolId: !Ref Users
   WebClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
       UserPoolId: !Ref Users
       GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Sub '${AllowedOrigin}/']
+      LogoutURLs: [!Sub '${AllowedOrigin}/']
+      PreventUserExistenceErrors: ENABLED
       ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
   Coordinator:
     Type: AWS::Cognito::UserPoolGroup
@@ -100,6 +112,8 @@ Resources:
         Variables:
           TABLE_NAME: !Ref Inventory
           EVIDENCE_BUCKET: !Ref Evidence
+          COGNITO_CLIENT_ID: !Ref WebClient
+          COGNITO_LOGIN_URL: !Sub 'https://${LoginDomain}.auth.${AWS::Region}.amazoncognito.com'
       Policies:
         - Statement:
             - Effect: Allow

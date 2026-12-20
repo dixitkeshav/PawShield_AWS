@@ -68,10 +68,10 @@ the `ApiUrl` output, redeploy the same stack with
 `--parameter-overrides AllowedOrigin=<ApiUrl>` so browser photo uploads from
 the hosted page are permitted by the S3 CORS policy. A deployment using a
 separate frontend should set the parameter to that frontend's origin. Create
-a coordinator and a volunteer in the output Cognito user pool, add each to its
-matching group, and obtain the Cognito ID tokens through the output app client
-using SRP. The MVP uses a manual ID token field held in the current page to
-switch accounts. Use the volunteer's `sub` to seed the demo inventory:
+a coordinator and a volunteer in the output Cognito user pool and assign
+each account to its corresponding group. Open the app and choose a role.
+Cognito handles first sign-in and temporary password changes, then redirects
+to PawShield. Sign out to switch accounts. Use the volunteer's `sub` to seed the demo inventory:
 
 ```sh
 python3 -m scripts.seed_aws_demo --table TABLE_OUTPUT --region ap-south-1 --volunteer-sub COGNITO_SUB
