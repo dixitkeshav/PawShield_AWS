@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PawShield AI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f2e9;color:#20362a;font:16px system-ui}main{max-width:1000px;margin:auto;padding:clamp(16px,5vw,64px)}h1{font-size:clamp(2rem,7vw,4.5rem);margin:.25em 0}nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0}button{background:#214936;color:white;border:0;border-radius:8px;padding:10px 14px;font:inherit;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #ae790e}article,form{background:#fffdf7;border:1px solid #d9ded1;border-radius:14px;padding:20px;margin:10px 0}label{display:grid;gap:5px;margin:10px 0}input,select,textarea{font:inherit;padding:8px;border:1px solid #788e80;border-radius:6px;width:100%}pre{white-space:pre-wrap}small{color:#6b4c10}article button{margin:4px}
+</style>
+<main>
+<small>FICTIONAL JAIPUR DEMO · ShelterGrid</small><h1>PawShield AI</h1>
+<p>Coordinate winter supplies for community animals, from the first report through verified delivery.</p>
+<nav><button id="report">Report animal</button><button id="coordinator">Coordinator dashboard</button><button id="volunteer">Help as volunteer</button></nav>
+<p id="status" role="status"></p><section id="content"></section>
+</main>
+<script>
+const content = document.querySelector('#content'), status = document.querySelector('#status');
+if (window.PAWSHIELD_AWS) {
+  const label = document.createElement('label');
+  label.textContent = 'Cognito ID token for your coordinator or volunteer account';
+  const token = document.createElement('input');
+  token.type = 'password';
+  token.id = 'aws-token';
+  token.autocomplete = 'off';
+  label.append(token);
+  document.querySelector('nav').before(label);
+  document.querySelector('small').textContent = 'PawShield on AWS · ShelterGrid';
+}
+const coordinator = 'demo-coordinator', volunteer = 'demo-volunteer';
+async function api(path, actor, method='GET', body) {
+  const response = await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json',...(actor && (window.PAWSHIELD_AWS ? {Authorization:'Bearer '+document.querySelector('#aws-token').value.trim()} : {'X-Demo-Actor':actor}))},body:JSON.stringify(body)});
+  const result = await response.json();
+  if (!response.ok) throw Error(typeof result.detail==='string' ? result.detail : 'Check the form fields.');
+  return result;
+}
+function run(task) { return async () => { status.textContent='Loading…'; try {await task(); if(status.textContent==='Loading…') status.textContent='';} catch(error){status.textContent=error.message;} }; }
+function element(tag,text,parent=content) {const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;}
+function action(parent,label,task){element('button',label,parent).onclick=run(task);}
+function reporter() {
+ content.innerHTML='<form id="new-case"><h2>Report an animal</h2><label>Animal<select name="species"><option>dog</option><option>cat</option><option>other</option></select></label><label>Approximate area<input name="area" required minlength="2"></label><label>Animal count<input name="count" type="number" min="1" max="100" value="1" required></label><label>Private latitude<input name="latitude" type="number" step="any" value="26.918" required></label><label>Private longitude<input name="longitude" type="number" step="any" value="75.805" required></label><label>Observations<textarea name="observations" maxlength="1000"></textarea></label><label>Observed condition<select name="flag"><option value="">Unknown</option><option value="exposed">Exposed to cold</option><option value="wet">Wet</option><option value="no_shelter">No shelter observed</option><option value="needs_human_review">Needs human review</option></select></label><button>Submit report</button></form><form id="track"><label>Tracking code<input name="code" required></label><button>Check status</button></form>';
+ document.querySelector('#new-case').onsubmit=event=>{event.preventDefault();run(async()=>{
+   const {flag,count,latitude,longitude,...rest}=Object.fromEntries(new FormData(event.target));
+   const result=await api('cases',null,'POST',{...rest,count:Number(count),latitude:Number(latitude),longitude:Number(longitude),flags:flag?[flag]:[]});
+   document.querySelector('#track input').value=result.id;
+   status.textContent='Report saved. Tracking code '+result.id;
+ })();};
+ document.querySelector('#track').onsubmit=event=>{event.preventDefault();run(async()=>{
+   const result=await api('cases/'+encodeURIComponent(new FormData(event.target).get('code')));
+   status.textContent='Current status: '+result.status.replaceAll('_',' ');
+ })();};
+}
+async function dashboard(){
+ const [cases,stock,metrics,tasks]=await Promise.all(['cases','resources','dashboard/metrics','assignments'].map(path=>api(path,coordinator)));
+ content.replaceChildren();element('h2','Coordinator dashboard');
+ element('p',metrics.completed+' verified deliveries · '+stock[0].available+' kits available · '+stock[0].reserved+' reserved');
+ if(!cases.length) element('p','No reports received yet.');
+ for(const c of cases){
+   const card=element('article','');element('h3',c.area+' · '+c.species,card);element('p',c.status.replaceAll('_',' ')+' · urgency '+c.urgency,card);
+   if(c.observations)element('p',c.observations,card);
+   if(c.status==='new') for(const decision of ['approved','duplicate','invalid']) action(card,decision,async()=>{await api('cases/'+c.id+'/review',coordinator,'PATCH',{status:decision});await dashboard();});
+   if(c.status==='approved'||c.status==='offered') {
+     action(card,'Preview allocation',async()=>{
+       const result=await api('matches/preview',coordinator,'POST',{case_id:c.id});
+       element('pre',JSON.stringify(result,null,2),card);
+     });
+     action(card,'Issue offer',async()=>{await api('assignments',coordinator,'POST',{case_id:c.id});await dashboard();});
+   }
+   if(c.offer_id && ['offered','accepted','pending_verification'].includes(c.status)) {
+     const task=tasks.find(t=>t.id===c.offer_id);
+     if(task?.notes)element('p',task.notes,card);
+     if(task?.object_key)action(card,'Get evidence photo',async()=>{
+       const {url}=await api('evidence/'+task.id+'/download',coordinator);
+       const link=element('a','Download photo',card);link.href=url;link.rel='noreferrer';
+     });
+     if(c.status==='pending_verification')action(card,'Verify delivery',async()=>{await api('assignments/'+c.offer_id+'/verify',coordinator,'POST');await dashboard();});
+     action(card,'Cancel assignment',async()=>{await api('assignments/'+c.offer_id+'/cancel',coordinator,'POST');await dashboard();});
+   }
+ }
+}
+async function tasks(){
+ const rows=await api('assignments',volunteer);content.replaceChildren();element('h2','My volunteer tasks');
+ if(!rows.length)element('p','No assignments yet.');
+ for(const t of rows){
+   const card=element('article',''); element('h3',t.area,card);element('p',t.status.replaceAll('_',' '),card);
+   if(t.status==='offered'){
+     element('p','Offer expires '+new Date(t.expires_at*1000).toLocaleString(),card);
+     for(const decision of ['accept','decline'])action(card,decision,async()=>{await api('assignments/'+t.id+'/'+decision,volunteer,'POST');await tasks();});
+   }
+   if(t.status==='accepted'){
+     const label=element('label','Delivery evidence notes',card), input=element('textarea','',label);input.maxLength=1000;
+     let photo;
+     if(window.PAWSHIELD_AWS){
+       photo=element('input','',element('label','Optional evidence photo',card));
+       photo.type='file';photo.accept='image/jpeg,image/png,image/webp';
+     }
+     action(card,'Submit for verification',async()=>{
+       if(!input.value.trim())throw Error('Enter delivery notes.');
+       const file=photo?.files[0], body={notes:input.value};
+       if(file){
+         if(file.size>5*1024*1024)throw Error('Photo must be 5 MB or smaller.');
+         const upload=await api('uploads/presign',volunteer,'POST',{assignment_id:t.id,content_type:file.type});
+         const form=new FormData();
+         for(const [key,value] of Object.entries(upload.fields))form.append(key,value);
+         form.append('file',file);
+         if(!(await fetch(upload.url,{method:'POST',body:form})).ok)throw Error('Photo upload failed.');
+         body.object_key=upload.object_key;
+       }
+       await api('assignments/'+t.id+'/complete',volunteer,'POST',body);await tasks();
+     });
+   }
+ }
+}
+document.querySelector('#report').onclick=run(reporter);
+document.querySelector('#coordinator').onclick=run(dashboard);
+document.querySelector('#volunteer').onclick=run(tasks);
+reporter();
+</script>
+</html>
