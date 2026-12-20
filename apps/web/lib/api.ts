@@ -29,7 +29,7 @@ export async function api<T>(path: string, role?: AccountView, session?: Session
   });
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401) throw Error("Sign in again to continue.");
+    if (response.status === 401 && path !== "accounts/login") throw Error("Sign in again to continue.");
     throw Error(typeof result.detail === "string" ? result.detail : "Unable to complete this request.");
   }
   return result as T;

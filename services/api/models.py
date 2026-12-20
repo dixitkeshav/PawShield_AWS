@@ -45,3 +45,8 @@ class Signup(BaseModel):
 class ConfirmSignup(BaseModel):
     username: str = Field(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_.-]+$")
     code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class EmailLogin(BaseModel):
+    email: str = Field(max_length=254, pattern=r"^[^\s@<>]+@[^\s@<>]+[.][^\s@<>]+$")
+    password: str = Field(min_length=1, max_length=256)

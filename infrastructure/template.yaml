@@ -29,7 +29,7 @@ Resources:
       CallbackURLs: [!Sub '${AllowedOrigin}/']
       LogoutURLs: [!Sub '${AllowedOrigin}/']
       PreventUserExistenceErrors: ENABLED
-      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_ADMIN_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
   Coordinator:
     Type: AWS::Cognito::UserPoolGroup
     Properties:
@@ -111,6 +111,7 @@ Resources:
       Timeout: 10
       Environment:
         Variables:
+          COGNITO_POOL_ID: !Ref Users
           COGNITO_CLIENT_ID: !Ref WebClient
           TABLE_NAME: !Ref Inventory
           EVIDENCE_BUCKET: !Ref Evidence
@@ -130,7 +131,21 @@ Resources:
             - Effect: Allow
               Action: geo-places:ReverseGeocode
               Resource: !Sub 'arn:${AWS::Partition}:geo-places:${AWS::Region}::provider/default'
+            - Effect: Allow
+              Action: [cognito-idp:ListUsers, cognito-idp:AdminInitiateAuth]
+              Resource: !GetAtt Users.Arn
       Events:
+        EmailLogin:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/accounts/login
+            Method: POST
+            RouteSettings:
+              ThrottlingBurstLimit: 5
+              ThrottlingRateLimit: 2
+            Auth:
+              Authorizer: NONE
         Signup:
           Type: HttpApi
           Properties:

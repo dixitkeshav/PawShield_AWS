@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api, stateLabel, type AccountView, type Case, type Match, type Role, type Session, type Stock, type Task, type Upload, type Volunteer } from "@/lib/api";
-import { finishSignIn, readSession, signIn, signOut } from "@/lib/auth";
+import { finishSignIn, readSession, sessionFromToken, signIn, signOut } from "@/lib/auth";
 
 type Dashboard = {cases: Case[]; stock: Stock[]; metrics: {completed: number}; tasks: Task[]; volunteers: Volunteer[]};
-type View = "home" | "report" | "track" | "signup" | Role;
+type View = "home" | "report" | "track" | "signup" | "signin" | Role;
 type Profile = {display_name?: string; location?: [number,number]; contact?: string; share_contact?: boolean; availability?: number; approval?: Volunteer["approval"]};
 type ReporterUpdate = {status: string; assignment_status?: string; notes?: string};
 type Receipt = {id: string; reporter_access?: string; area: string};
@@ -35,6 +35,7 @@ const fieldClass = "min-h-11 w-full rounded-lg border border-border bg-white px-
 export default function PawShield() {
   const [view,setView] = useState<View>("home");
   const [session,setSession] = useState<Session | null>(null);
+  const [signInRole,setSignInRole] = useState<AccountView>("volunteer");
   const [cloud,setCloud] = useState(false);
   const [dashboard,setDashboard] = useState<Dashboard | null>(null);
   const [tasks,setTasks] = useState<Task[]>([]);
@@ -119,6 +120,33 @@ export default function PawShield() {
     setView(role);
   }
 
+  async function enterRole(user: Session, role: AccountView) {
+    setSession(user);
+    if (user.groups.includes("coordinator")) {
+      await load("coordinator",user);
+      return;
+    }
+    await openVolunteer(user);
+    if (role === "coordinator") setNotice("Coordinator access is invite-only.");
+  }
+
+  function showSignIn(role: AccountView) {
+    setSignInRole(role);
+    setView("signin");
+    setNotice("");
+  }
+
+  function submitSignIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    void run(async ()=>{
+      const {id_token} = await api<{id_token:string}>("accounts/login",undefined,null,"POST",{
+        email:String(fields.get("email") ?? "").trim(),password:fields.get("password"),
+      });
+      await enterRole(sessionFromToken(id_token),signInRole);
+    });
+  }
+
   useEffect(()=>{
     try {setReceipts(JSON.parse(localStorage.getItem("pawshield-reports") || "[]"));} catch {}
     const auth = window.PAWSHIELD_CONFIG?.auth;
@@ -136,23 +164,17 @@ export default function PawShield() {
     }
     void run(async ()=>{
       const result = await finishSignIn(auth,query);
-      setSession(result.session);
-      if (result.session.groups.includes("coordinator")) {
-        await load("coordinator",result.session);
-        return;
-      }
-      await openVolunteer(result.session);
-      if (result.role === "coordinator") setNotice("Coordinator access is invite-only.");
+      await enterRole(result.session,result.role);
     });
   },[]);
 
-  function open(next: View) {
+  function open(next: Exclude<View, "signin">) {
     if (next === "report" || next === "home" || next === "track" || next === "signup") { setView(next); setNotice(""); return; }
     void run(async ()=>{
       const auth = window.PAWSHIELD_CONFIG?.auth;
-      if (auth && (!session || session.expires <= Date.now())) return signIn(auth,next);
+      if (auth && (!session || session.expires <= Date.now())) {showSignIn(next);return;}
       if (next === "volunteer") {await openVolunteer(session);return;}
-      if (auth && !session?.groups.includes(next)) return signIn(auth,next);
+      if (auth && !session?.groups.includes(next)) {showSignIn(next);return;}
       await load(next,session);
     });
   }
@@ -166,7 +188,7 @@ export default function PawShield() {
       setManualConfirmation(false);
       open("signup");
     } else {
-      void run(()=>signIn(auth,role));
+      showSignIn(role);
     }
   }
 
@@ -380,6 +402,23 @@ export default function PawShield() {
           {{report:"Report",track:"Tracking"}[entry]}
         </Button>)}
     </nav>}
+    {view==="signin" && <Card className="mx-auto max-w-xl">
+      <h2 className={title}>{signInRole==="coordinator" ? "Coordinator sign-in" : "Volunteer sign-in"}</h2>
+      {signInRole==="coordinator" && <p className="mt-2">Coordinator access is invite-only.</p>}
+      <form onSubmit={submitSignIn} className="mt-4 grid gap-4">
+        <label>Confirmed email<Input name="email" type="email" autoComplete="username" required /></label>
+        <label>Password<Input name="password" type="password" autoComplete="current-password" required /></label>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={busy}>Sign in with email</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={()=>{
+            const auth=window.PAWSHIELD_CONFIG?.auth;
+            if(auth) void run(()=>signIn(auth,signInRole));
+          }}>Use username or reset password</Button>
+        </div>
+      </form>
+      {signInRole==="volunteer" && <Button type="button" className="mt-4" variant="outline"
+        onClick={()=>account(true,"volunteer")}>Create volunteer account</Button>}
+    </Card>}
     {view==="signup" && <Card className="mx-auto max-w-xl">
       <h2 className={title}>{pendingUsername || manualConfirmation ? "Confirm your account" : signupRole==="volunteer" ? "Create a volunteer account" : "Create a PawShield account"}</h2>
       {pendingUsername || manualConfirmation

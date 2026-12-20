@@ -53,6 +53,10 @@ export async function finishSignIn(auth: Auth, query: URLSearchParams): Promise<
   const response = await fetch(auth.loginUrl + "/oauth2/token",{method:"POST",body});
   if (!response.ok) throw Error("Could not finish sign-in. Choose a role to try again.");
   const {id_token:token} = await response.json();
+  return {role:pending.role,session:sessionFromToken(token)};
+}
+
+export function sessionFromToken(token: string): Session {
   const payload = token.split(".")[1].replaceAll("-","+").replaceAll("_","/");
   const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload),char=>char.charCodeAt(0))));
   const session: Session = {
@@ -60,7 +64,7 @@ export async function finishSignIn(auth: Auth, query: URLSearchParams): Promise<
     username: claims["cognito:username"] ?? "PawShield user",
   };
   try {sessionStorage.setItem(sessionKey,JSON.stringify(session));} catch {}
-  return {role:pending.role,session};
+  return session;
 }
 
 export function signOut(auth: Auth) {

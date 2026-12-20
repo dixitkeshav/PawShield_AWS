@@ -427,6 +427,50 @@ def dispatch(workflow, method, path, claims, body):
     raise Missing("Route not found")
 
 
+def email_login(body, identity, client_id, pool_id):
+    from botocore.exceptions import ClientError
+    from services.api.models import EmailLogin
+
+    rejected = (401, {"detail":"Email or password is incorrect, or the email is not confirmed. You can also sign in with your username."})
+    try:
+        data = EmailLogin.model_validate_json(body)
+    except ValueError:
+        return rejected
+
+    try:
+        pages = identity.get_paginator("list_users").paginate(
+            UserPoolId=pool_id, Filter="email = " + json.dumps(data.email),
+        )
+        matches = []
+        for page in pages:
+            for user in page["Users"]:
+                attrs = {attr["Name"]:attr["Value"] for attr in user.get("Attributes", [])}
+                if user.get("Enabled") and user.get("UserStatus") == "CONFIRMED" and attrs.get("email_verified") == "true":
+                    matches.append(user["Username"])
+                    if len(matches) > 1:
+                        return rejected
+        if not matches:
+            return rejected
+
+        response = identity.admin_initiate_auth(
+            UserPoolId=pool_id, ClientId=client_id, AuthFlow="ADMIN_USER_PASSWORD_AUTH",
+            AuthParameters={"USERNAME":matches[0], "PASSWORD":data.password},
+        )
+        token = response.get("AuthenticationResult", {}).get("IdToken")
+        if token:
+            return 200, {"id_token":token}
+        return 409, {"detail":"This account requires an additional sign-in step. Continue with your username in Cognito."}
+    except ClientError as error:
+        reason = error.response["Error"]["Code"]
+        if reason in {"TooManyRequestsException", "LimitExceededException"}:
+            return 429, {"detail":"Too many attempts. Try again later or continue with your username."}
+        if reason in {"NotAuthorizedException", "UserNotFoundException", "UserNotConfirmedException"}:
+            return rejected
+        if reason == "PasswordResetRequiredException":
+            return 409, {"detail":"Reset your password from the Cognito username sign-in screen."}
+        return 503, {"detail":"Email sign-in is unavailable. Try signing in with your username."}
+
+
 def account_request(path, body, identity, client_id):
     from botocore.exceptions import ClientError
     from services.api.models import ConfirmSignup, Signup
@@ -469,9 +513,12 @@ def handler(event, context):
     if method == "GET" and path == "/api/health":
         return {"statusCode":200,"headers":{"content-type":"application/json"},
                 "body":json.dumps({"status":"ok","mode":"aws"})}
-    if method == "POST" and path in {"/api/accounts/signup","/api/accounts/confirm"}:
-        code, result = account_request(path, event.get("body") or "{}", boto3.client("cognito-idp"),
-                                       os.environ["COGNITO_CLIENT_ID"])
+    if method == "POST" and path in {"/api/accounts/signup","/api/accounts/confirm","/api/accounts/login"}:
+        payload = event.get("body") or "{}"
+        identity = boto3.client("cognito-idp")
+        client_id = os.environ["COGNITO_CLIENT_ID"]
+        code, result = (email_login(payload, identity, client_id, os.environ["COGNITO_POOL_ID"])
+                        if path.endswith("/login") else account_request(path, payload, identity, client_id))
         return {"statusCode":code,"headers":{"content-type":"application/json","cache-control":"no-store"},
                 "body":json.dumps(result)}
     if method == "POST" and path == "/api/location/area":
