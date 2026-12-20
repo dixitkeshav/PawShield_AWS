@@ -1,21 +1,21 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { Button as AstryxButton } from "@astryxdesign/core/Button";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api, stateLabel, type AccountView, type Case, type Match, type Role, type Session, type Stock, type Task, type Upload } from "@/lib/api";
-import { finishSignIn, signIn, signOut } from "@/lib/auth";
+import { finishSignIn, readSession, signIn, signOut } from "@/lib/auth";
 
 type Dashboard = {cases: Case[]; stock: Stock[]; metrics: {completed: number}; tasks: Task[]};
 type View = "home" | "report" | "track" | "signup" | Role;
 type Profile = {display_name?: string; location?: [number,number]; contact?: string; share_contact?: boolean; availability?: number};
 type Receipt = {id: string; reporter_access?: string; area: string};
 const journey = [
-  {title:"Report what you see",detail:"Share an area, the help needed, and an optional photo.",action:"Report an animal"},
-  {title:"Find who can help",detail:"Coordinators compare nearby volunteers, available kits, and travel distance.",action:"Coordinator sign-in"},
-  {title:"Follow the delivery",detail:"Volunteers accept a task and share proof. Reporters can track its progress.",action:"Track a report"},
+  {title:"Report a case",detail:"Tell us where an animal needs help and what you observed."},
+  {title:"Match and assign",detail:"A coordinator reviews the case and chooses a feasible kit and volunteer."},
+  {title:"Deliver and verify",detail:"The volunteer submits evidence. A coordinator verifies delivery and closes the case."},
 ];
 function activeTask(task: Task) {
   return (task.status === "offered" && task.expires_at * 1000 > Date.now()) ||
@@ -42,7 +42,7 @@ export default function PawShield() {
   const [notice,setNotice] = useState("");
   const [busy,setBusy] = useState(false);
 
-  const [step,setStep] = useState(0);
+  const receivedSignIn = useRef(false);
   const [signupRole,setSignupRole] = useState<AccountView>("reporter");
   const [pendingUsername,setPendingUsername] = useState("");
   const [manualConfirmation,setManualConfirmation] = useState(false);
@@ -120,8 +120,10 @@ export default function PawShield() {
     const auth = window.PAWSHIELD_CONFIG?.auth;
     if (!auth) return;
     setCloud(true);
+    setSession(readSession());
     const query = new URLSearchParams(location.search);
-    if (!query.has("code") && !query.has("error")) return;
+    if (receivedSignIn.current || (!query.has("code") && !query.has("error"))) return;
+    receivedSignIn.current = true;
     void run(async ()=>{
       const result = await finishSignIn(auth,query);
       setSession(result.session);
@@ -138,9 +140,7 @@ export default function PawShield() {
       const auth = window.PAWSHIELD_CONFIG?.auth;
       if (auth && (!session || session.expires <= Date.now())) return signIn(auth,next);
       if (next === "volunteer") {await openVolunteer(session);return;}
-      if (auth && !session?.groups.includes(next)) {
-        throw Error("A coordinator invitation is required for this workspace.");
-      }
+      if (auth && !session?.groups.includes(next)) return signIn(auth,next);
       await load(next,session);
     });
   }
@@ -268,43 +268,71 @@ export default function PawShield() {
   const action = (name: string, work: () => Promise<void>, secondary = false) =>
     <Button disabled={busy} variant={secondary ? "outline" : "default"} onClick={()=>void run(work)}>{name}</Button>;
 
-  return <main className="mx-auto max-w-6xl px-4 pb-12 sm:px-8">
+  return <main className="mx-auto max-w-[1440px] px-5 pb-12 md:px-12 xl:px-[88px]">
     <header className="site-header">
-      <button className="wordmark" onClick={()=>open("home")}>PawShield<span> ShelterGrid</span></button>
-      {session ? <div className="flex items-center gap-3"><span className="hidden text-sm sm:inline">{session.username}</span>
-        <Button variant="outline" onClick={()=>{const auth=window.PAWSHIELD_CONFIG?.auth;if(auth)signOut(auth);}}>Sign out</Button></div>
-        : cloud && <div className="flex gap-2"><AstryxButton label="Sign in" onClick={()=>account()} /><AstryxButton label="Create account" variant="primary" onClick={()=>account(true)} /></div>}
+      <button type="button" className="wordmark" onClick={()=>open("home")}>PawShield</button>
+      <nav className="landing-nav" aria-label="Main navigation">
+        {view==="home" && <a className="hidden sm:inline" href="#how-it-works">How it works</a>}
+        <button type="button" onClick={()=>open("track")}>Track a case</button>
+        {session && <Button type="button" variant="outline" onClick={()=>{
+          const auth=window.PAWSHIELD_CONFIG?.auth;
+          if(auth)signOut(auth);
+        }}>Sign out<span className="sr-only"> {session.username}</span></Button>}
+      </nav>
     </header>
-    {view==="home" && <>
-      <section className="landing-stage">
-        <div className="landing-copy"><h1>Warmth within reach.</h1>
-          <p>Connect street animals in need with nearby volunteers and shelter supplies.</p>
-          <div className="flex flex-wrap gap-2"><Button onClick={()=>open("report")}>Report an animal</Button><Button variant="outline" onClick={()=>open("track")}>Track a report</Button></div>
+    <div role="status" className={notice || busy ? "mb-4 break-words rounded-lg bg-notice p-3" : ""}>{busy ? "Working…" : notice}</div>
+    {view==="home" && <div className="landing-page">
+      <section className="landing-stage" aria-labelledby="landing-title">
+        <div className="landing-copy">
+          <span>Powered by ShelterGrid</span>
+          <h1 id="landing-title">Winter care for<br className="hidden xl:block" /> community animals.</h1>
+          <p>Report an animal in need. PawShield helps local teams match winter supplies, coordinate volunteers, and verify delivery.</p>
+          <Button variant="secondary" className="landing-soft-button" onClick={()=>open("report")}>Report an animal</Button>
         </div>
-        <iframe className="shelter-stage" src="/winter-shelter.html" title="Interactive winter shelter" />
+        <Image className="landing-photo" src="/pawshield-shelter.webp" width={1024} height={1024}
+          alt="Illustration of a tan dog resting on a blanket inside a wooden shelter" preload unoptimized />
       </section>
-      <section className="journey" aria-labelledby="journey-title">
-        <h2 id="journey-title">How a report becomes help</h2>
-        <div className="journey-steps" aria-label="Explore the workflow">
-          {journey.map((item,index)=><button key={item.title} aria-pressed={step===index} onClick={()=>setStep(index)}>{item.title}</button>)}
+      <section aria-labelledby="role-title">
+        <h2 id="role-title" className="landing-heading">How would you like to help?</h2>
+        <div className="landing-roles">
+          <article className="landing-role">
+            <span>Reporter</span><h3>Report and track</h3>
+            <p>Send a location and what you observed. Keep the case code to check progress.</p>
+            <Button onClick={()=>open("report")}>Report an animal</Button>
+            <small>No account needed</small>
+          </article>
+          <article className="landing-role">
+            <span>Volunteer</span><h3>Deliver supplies</h3>
+            <p>Set up your profile, accept an assignment, and submit delivery notes or photo evidence.</p>
+            <Button variant="secondary" className="landing-soft-button" disabled={busy} onClick={()=>open("volunteer")}>
+              {session?.groups.includes("volunteer") ? "Volunteer workspace" : "Volunteer sign in"}
+            </Button>
+            {cloud && !session && <button type="button" className="landing-link" onClick={()=>account(true,"volunteer")}>New volunteer? Create an account</button>}
+          </article>
+          <article className="landing-role">
+            <span>Coordinator</span><h3>Review and assign</h3>
+            <p>Review reports, choose a ShelterGrid match, and verify delivery.</p>
+            <Button variant="secondary" className="landing-soft-button" disabled={busy} onClick={()=>open("coordinator")}>
+              {session?.groups.includes("coordinator") ? "Coordinator workspace" : "Coordinator sign in"}
+            </Button>
+            <small>Invited coordinators only</small>
+          </article>
         </div>
-        <p>{journey[step].detail}</p>
-        <Button variant="outline" onClick={()=>open((["report","coordinator","track"] as const)[step])}>{step===0?"Open report form":journey[step].action}</Button>
       </section>
-      <section className="role-links" aria-label="Team sign-in">
-        <div><h2>Have a team account?</h2><p>Open your workspace to coordinate cases or manage deliveries.</p></div>
-        <div className="flex flex-wrap gap-2"><AstryxButton label="Coordinator sign-in" onClick={()=>open("coordinator")} />
-          <AstryxButton label="Volunteer sign-in" onClick={()=>open("volunteer")} />
-          {cloud && !session && <Button variant="outline" onClick={()=>account(true,"volunteer")}>Create volunteer account</Button>}</div>
+      <section id="how-it-works" className="landing-journey" aria-labelledby="journey-title">
+        <h2 id="journey-title" className="landing-heading">From report to verified delivery</h2>
+        <ol>{journey.map((item)=><li key={item.title}>
+          <h3>{item.title}</h3><p>{item.detail}</p>
+        </li>)}</ol>
       </section>
-    </>}
+      <footer className="landing-footer">PawShield · ShelterGrid</footer>
+    </div>}
     {view!=="home" && <nav className="workspace-nav" aria-label="Workspaces">
       {(["report","track","coordinator","volunteer"] as const).map((entry)=>
         <Button key={entry} variant={view===entry?"secondary":"outline"} aria-pressed={view===entry} disabled={busy} onClick={()=>open(entry)}>
           {{report:"Report",track:"Tracking",coordinator:"Coordinator",volunteer:"Volunteer"}[entry]}
         </Button>)}
     </nav>}
-    <div role="status" className={notice || busy ? "mb-4 break-words rounded-lg bg-notice p-3" : ""}>{busy ? "Working…" : notice}</div>
     {view==="signup" && <Card className="mx-auto max-w-xl">
       <h2 className={title}>{pendingUsername || manualConfirmation ? "Confirm your account" : signupRole==="volunteer" ? "Create a volunteer account" : "Create a PawShield account"}</h2>
       {pendingUsername || manualConfirmation
@@ -312,7 +340,7 @@ export default function PawShield() {
           <label>Username<Input name="username" defaultValue={pendingUsername} readOnly={Boolean(pendingUsername)} required /></label>
           <label>Email confirmation code<Input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required /></label>
           <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy}>Confirm and sign in</Button>
-            <Button variant="outline" onClick={()=>account(false,signupRole)}>Already confirmed? Sign in</Button></div>
+            <Button type="button" variant="outline" onClick={()=>account(false,signupRole)}>Already confirmed? Sign in</Button></div>
         </form>
         : <form onSubmit={submitAccount} className="mt-4 grid gap-4">
           <label>Username<Input name="username" minLength={3} maxLength={50} autoComplete="username" required /></label>
@@ -320,10 +348,14 @@ export default function PawShield() {
           <label>Password<Input name="password" type="password" minLength={8} autoComplete="new-password" required /></label>
           <p>Use uppercase and lowercase letters, a number, and a symbol.</p>
           <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy}>Create account and send code</Button>
-            <Button variant="outline" onClick={()=>setManualConfirmation(true)}>Enter a confirmation code</Button>
-            <Button variant="outline" onClick={()=>open("report")}>Continue as guest</Button></div>
+            <Button type="button" variant="outline" onClick={()=>setManualConfirmation(true)}>Enter a confirmation code</Button>
+            <Button type="button" variant="outline" onClick={()=>open("report")}>Continue as guest</Button></div>
         </form>}
     </Card>}
+    {(view==="report" || view==="track") && cloud && !session && <div className="mb-4 flex flex-wrap gap-2">
+      <Button type="button" variant="outline" disabled={busy} onClick={()=>account()}>Reporter sign in</Button>
+      <Button type="button" variant="outline" onClick={()=>account(true)}>Create reporter account</Button>
+    </div>}
     {view==="report" && <div className="max-w-2xl">
       <Card><h2 className={title}>Report an animal</h2><form onSubmit={report} className="mt-4 grid gap-4">
         <div className="grid grid-cols-2 gap-3">
@@ -331,7 +363,7 @@ export default function PawShield() {
           <label>Animal count<Input name="count" type="number" min={1} max={100} defaultValue={1} required /></label>
         </div>
         <label>Approximate area<Input name="area" minLength={2} maxLength={100} placeholder="Neighbourhood or landmark" value={area} onChange={(event)=>setArea(event.target.value)} required /></label>
-        <div><Button variant="outline" disabled={busy} onClick={()=>locate()}>Use my location</Button></div>
+        <div><Button type="button" variant="outline" disabled={busy} onClick={()=>locate()}>Use my location</Button></div>
         <div className="grid grid-cols-2 gap-3">
           <label>Private latitude<Input name="latitude" type="number" min={-90} max={90} step="any" value={coords.latitude} onChange={(event)=>setCoords({...coords,latitude:event.target.value})} required /></label>
           <label>Private longitude<Input name="longitude" type="number" min={-180} max={180} step="any" value={coords.longitude} onChange={(event)=>setCoords({...coords,longitude:event.target.value})} required /></label>
@@ -418,7 +450,7 @@ export default function PawShield() {
           <label>Optional phone or email<Input name="contact" defaultValue={profile.contact} maxLength={120} /></label>
           <label><input name="share" type="checkbox" defaultChecked={profile.share_contact} /> Share contact with the reporter while my assignment is active</label>
           <label><input name="available" type="checkbox" defaultChecked={profile.availability !== 0} /> Available for assignments</label>
-          <div><Button variant="outline" disabled={busy} onClick={()=>locate(true)}>Use my location</Button></div>
+          <div><Button type="button" variant="outline" disabled={busy} onClick={()=>locate(true)}>Use my location</Button></div>
           <div className="grid grid-cols-2 gap-3">
             <label>Private latitude<Input name="latitude" type="number" min={-90} max={90} step="any" value={coords.latitude} onChange={(event)=>setCoords({...coords,latitude:event.target.value})} required /></label>
             <label>Private longitude<Input name="longitude" type="number" min={-180} max={180} step="any" value={coords.longitude} onChange={(event)=>setCoords({...coords,longitude:event.target.value})} required /></label>

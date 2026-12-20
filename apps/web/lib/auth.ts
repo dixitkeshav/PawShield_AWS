@@ -2,6 +2,21 @@ import type { AccountView, Config, Session } from "@/lib/api";
 
 type Auth = NonNullable<Config["auth"]>;
 const pendingKey = "pawshield-oauth-request";
+const sessionKey = "pawshield-session";
+
+export function readSession(): Session | null {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(sessionKey) ?? "null");
+    if (typeof stored?.token === "string" && typeof stored.username === "string" &&
+        Array.isArray(stored.groups) && typeof stored.expires === "number" && stored.expires > Date.now()) {
+      return stored;
+    }
+    sessionStorage.removeItem(sessionKey);
+  } catch {
+    // The session can still be used in memory when browser storage is unavailable.
+  }
+  return null;
+}
 
 function base64url(bytes: Uint8Array) {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/, "");
@@ -40,13 +55,16 @@ export async function finishSignIn(auth: Auth, query: URLSearchParams): Promise<
   const {id_token:token} = await response.json();
   const payload = token.split(".")[1].replaceAll("-","+").replaceAll("_","/");
   const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload),char=>char.charCodeAt(0))));
-  return {role:pending.role,session:{
+  const session: Session = {
     token, groups: claims["cognito:groups"] ?? [], expires: claims.exp*1000,
     username: claims["cognito:username"] ?? "PawShield user",
-  }};
+  };
+  try {sessionStorage.setItem(sessionKey,JSON.stringify(session));} catch {}
+  return {role:pending.role,session};
 }
 
 export function signOut(auth: Auth) {
+  sessionStorage.removeItem(sessionKey);
   sessionStorage.removeItem(pendingKey);
   location.assign(auth.loginUrl + "/logout?" + new URLSearchParams({client_id:auth.clientId,logout_uri:callback()}));
 }

@@ -131,3 +131,9 @@ tracking code to view status. Volunteers can review ongoing and past tasks.
 
 These AWS features require a full SAM and frontend deployment together.
 The local SQLite demo supports manual coordinates and text evidence.
+
+### Landing page assets
+
+The shelter image was generated with Figma AI for the PawShield landing page.
+Instrument Serif is distributed under the SIL Open Font License. A copy is
+included in `apps/web/public/instrument-serif-OFL.txt`.
