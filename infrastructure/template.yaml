@@ -1,0 +1,222 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: PawShield authenticated AWS case workflow
+Parameters:
+  AllowedOrigin:
+    Type: String
+    AllowedPattern: 'https://[^/]+|http://localhost:[0-9]+'
+Resources:
+  Users:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Users
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+  Coordinator:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref Users
+      GroupName: coordinator
+  Volunteer:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref Users
+      GroupName: volunteer
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      CorsConfiguration:
+        AllowOrigins: [!Ref AllowedOrigin]
+        AllowHeaders: [Authorization, Content-Type]
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+      Auth:
+        DefaultAuthorizer: Users
+        Authorizers:
+          Users:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${Users}'
+              audience: [!Ref WebClient]
+  Inventory:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: scope
+          AttributeType: S
+        - AttributeName: sort
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ByScope
+          KeySchema:
+            - AttributeName: scope
+              KeyType: HASH
+            - AttributeName: sort
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+  Evidence:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: [!Ref AllowedOrigin]
+            AllowedMethods: [POST]
+            AllowedHeaders: ['*']
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+  TransactionFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: makefile
+    Properties:
+      CodeUri: ../
+      Handler: services.api.aws_workflow.handler
+      Runtime: python3.13
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref Inventory
+          EVIDENCE_BUCKET: !Ref Evidence
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:PutItem, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt Inventory.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${Inventory.Arn}/index/ByScope'
+            - Effect: Allow
+              Action: [s3:PutObject, s3:GetObject, s3:GetObjectVersion]
+              Resource: !Sub '${Evidence.Arn}/evidence/*'
+      Events:
+        Upload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/uploads/presign
+            Method: POST
+        EvidenceDownload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/evidence/{id}/download
+            Method: GET
+        Home:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        Report:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Track:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases/{id}
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        Cases:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases
+            Method: GET
+        Review:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases/{id}/review
+            Method: PATCH
+        Stock:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/resources
+            Method: GET
+        Preview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/matches/preview
+            Method: POST
+        Offer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/assignments
+            Method: POST
+        Assignments:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/assignments
+            Method: GET
+        Transition:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/assignments/{id}/{action}
+            Method: POST
+        Metrics:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/dashboard/metrics
+            Method: GET
+  WorkflowLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${TransactionFunction}'
+      RetentionInDays: 7
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  InventoryTable:
+    Value: !Ref Inventory
+  UserPoolId:
+    Value: !Ref Users
+  UserPoolClientId:
+    Value: !Ref WebClient
+  EvidenceBucket:
+    Value: !Ref Evidence
