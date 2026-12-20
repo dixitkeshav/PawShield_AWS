@@ -2,13 +2,12 @@
 from contextlib import closing, contextmanager
 import json
 import os
-from pathlib import Path
 import secrets
 import time
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
 from services.api.models import CaseRef, Completion, Report, Review
 
 from services.allocator.engine import preview, urgency
@@ -16,6 +15,12 @@ from services.api.inventory import Conflict, connect, initialize, transition
 
 DB = os.environ.get("PAWSHIELD_DEMO_DB", "pawshield.sqlite")
 app = FastAPI(title="PawShield AI — local demo")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Content-Type", "X-Demo-Actor"],
+)
 Actor = Annotated[str, Header(alias="X-Demo-Actor")]
 RESOURCE = dict(id="jaipur-kit", type="kit", species=["dog", "cat"], capacity=8,
                 location=(26.917, 75.803))
@@ -60,17 +65,6 @@ def load_case(conn, key):
         case["status"] = offer[1]
         case["offer_id"] = offer[0]
     return case
-
-
-@app.get("/")
-def home():
-    return FileResponse(Path(__file__).resolve().parents[2] / "apps/web/index.html")
-
-
-@app.get("/config.js")
-def frontend_config():
-    return FileResponse(Path(__file__).resolve().parents[2] / "apps/web/config.js",
-                        media_type="application/javascript")
 
 
 @app.get("/api/health")

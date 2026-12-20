@@ -27,19 +27,33 @@ stack_output() {
   printf '%s\n' "$value"
 }
 
-sam validate --lint --template-file infrastructure/template.yaml --region "$region" --profile "$profile"
-sam build --template-file infrastructure/template.yaml --build-dir "$build_dir/backend"
+npm --prefix apps/web ci
+npm --prefix apps/web run build
 
-"${aws_cli[@]}" cloudformation deploy --stack-name "$frontend_stack" \
-  --template-file infrastructure/frontend.yaml --no-fail-on-empty-changeset
+frontend_only=${PAWSHIELD_FRONTEND_ONLY:-0}
+if [[ "$frontend_only" != 1 ]]; then
+  sam validate --lint --template-file infrastructure/template.yaml --region "$region" --profile "$profile"
+  sam build --template-file infrastructure/template.yaml --build-dir "$build_dir/backend"
+  "${aws_cli[@]}" cloudformation deploy --stack-name "$frontend_stack" \
+    --template-file infrastructure/frontend.yaml --no-fail-on-empty-changeset
+fi
 frontend_url=$(stack_output "$frontend_stack" FrontendUrl)
 app_id=$(stack_output "$frontend_stack" AmplifyAppId)
 branch=$(stack_output "$frontend_stack" AmplifyBranch)
 
-sam deploy --template-file "$build_dir/backend/template.yaml" \
-  --stack-name "$backend_stack" --region "$region" --profile "$profile" \
-  --resolve-s3 --capabilities CAPABILITY_IAM \
-  --parameter-overrides "AllowedOrigin=$frontend_url" --no-fail-on-empty-changeset
+if [[ "$frontend_only" == 1 ]]; then
+  allowed_origin=$("${aws_cli[@]}" cloudformation describe-stacks --stack-name "$backend_stack" \
+    --query "Stacks[0].Parameters[?ParameterKey=='AllowedOrigin'].ParameterValue | [0]" --output text)
+  if [[ "$allowed_origin" != "$frontend_url" ]]; then
+    printf 'The backend allows %s, but the frontend uses %s. Run a full deployment first.\n' "$allowed_origin" "$frontend_url" >&2
+    exit 1
+  fi
+else
+  sam deploy --template-file "$build_dir/backend/template.yaml" \
+    --stack-name "$backend_stack" --region "$region" --profile "$profile" \
+    --resolve-s3 --capabilities CAPABILITY_IAM \
+    --parameter-overrides "AllowedOrigin=$frontend_url" --no-fail-on-empty-changeset
+fi
 
 api_url=$(stack_output "$backend_stack" ApiUrl)
 client_id=$(stack_output "$backend_stack" UserPoolClientId)
@@ -61,7 +75,10 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 build = Path(sys.argv[1])
 with ZipFile(build / "frontend.zip", "w", ZIP_DEFLATED) as bundle:
-    bundle.write(Path("apps/web/index.html"), "index.html")
+    export = Path("apps/web/out")
+    for asset in sorted(export.rglob("*")):
+        if asset.is_file() and asset != export / "config.js":
+            bundle.write(asset,asset.relative_to(export).as_posix())
     bundle.write(build / "config.js", "config.js")
 ZIP
 

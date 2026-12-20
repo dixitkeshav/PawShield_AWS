@@ -30,7 +30,12 @@ python3 -m uvicorn services.api.main:app --host 127.0.0.1 --port 8000
 python3 -m unittest discover -s tests -v
 ```
 
-Open http://127.0.0.1:8000. Submit a fictional dog report in Jaipur,
+In a second terminal, start the Next.js frontend:
+
+    npm --prefix apps/web ci
+    npm --prefix apps/web run dev
+
+Open http://localhost:3000. Submit a fictional dog report in Jaipur,
 approve it as coordinator, preview allocation, and issue an offer.
 Switch to the volunteer view, accept the offer, and submit delivery notes.
 Return to the coordinator dashboard and verify delivery. Tracking shows
@@ -39,7 +44,9 @@ The workflow test exercises the HTTP API and reopens the database to check
 persistence. The demo identities are intentionally selectable and the local
 server is intended for loopback only.
 
-The browser UI uses dependency-free HTML and JavaScript for local testing.
+The browser UI uses Next.js, React, TypeScript, Tailwind CSS and shadcn/ui.
+Its interactive shelter artwork was built with the Hairline figure tool.
+Local development uses FastAPI and demo identities.
 Completion evidence currently consists of text notes.
 
 ## AWS deployment
@@ -53,13 +60,13 @@ evidence private and provides three-minute, size-limited upload and download
 links. Verified evidence refers to a specific object version. CloudWatch
 retains the Lambda execution logs for seven days.
 
-From the repo root, use AWS CLI, SAM CLI, Python, and an authenticated AWS profile:
+From the repo root, use Node.js 20.9 or later, AWS CLI, SAM CLI, Python, and an authenticated AWS profile:
 
     bash scripts/deploy_aws.sh pawshield-deploy ap-south-1
 
 The script creates the frontend hosting stack first, then deploys the backend
 using the Amplify URL for API and S3 CORS and the Cognito callback. It publishes
-the HTML and a public config file containing the API URL and Cognito app client
+the Next.js static export and a public config file containing the API URL and Cognito app client
 settings. There are no credentials in that file. The backend defaults to
 pawshield-demo so an existing stack in this region can retain its data. Pass a
 different backend stack name as the third argument only when the account and
