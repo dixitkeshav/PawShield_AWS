@@ -101,6 +101,39 @@ class Workflow:
             return {}
         return {"name":profile.get("display_name") or "Assigned volunteer", "contact":profile["contact"]}
 
+    def volunteer_state(self, profile):
+        return profile.get("approval", "approved" if profile.get("verified") else "pending")
+
+    def review_volunteer(self, volunteer_id, decision, actor):
+        if decision not in ("approved", "suspended"):
+            raise ValueError("Choose approval or suspension")
+        profile_key = "VOLUNTEER#" + volunteer_id
+        if not self.get(profile_key):
+            raise Missing("Volunteer profile not found")
+        self.client.transact_write_items(TransactItems=[
+            {"Update":dict(TableName=self.table,Key=self.encode({"pk":profile_key}),
+                           UpdateExpression="SET approval=:decision",
+                           ConditionExpression="attribute_exists(pk)",
+                           ExpressionAttributeValues=self.encode({":decision":decision}))},
+            {"Put":dict(TableName=self.table,Item=self.encode(
+                {"pk":f"VOLUNTEER-EVENT#{volunteer_id}#{uuid4().hex}","actor":actor,
+                 "action":decision,"occurred_at":int(time.time())}),
+                ConditionExpression="attribute_not_exists(pk)")},
+        ])
+        return {"id":volunteer_id,"approval":decision}
+
+    def request_update(self, case):
+        if not case.get("offer_id"):
+            return {"status":case["status"]}
+        assignment = self.get("ASSIGNMENT#" + case["offer_id"])
+        state = assignment.get("status")
+        if state == "offered" and assignment["expires_at"] <= time.time():
+            state = "expired"
+        result = {"status":case["status"],"assignment_status":state}
+        if state in {"pending_verification","completed"} and assignment.get("notes"):
+            result["notes"] = assignment["notes"]
+        return result
+
     def save_profile(self, actor, body, verified):
         from services.api.models import VolunteerProfile
         data = VolunteerProfile.model_validate(body)
@@ -120,7 +153,7 @@ class Workflow:
             ExpressionAttributeNames={f"#f{i}":name for i,name in enumerate(fields)},
             ExpressionAttributeValues=self.encode({f":v{i}":value for i,value in enumerate(fields.values())}),
         )
-        return {"verified":verified}
+        return {"verified":self.volunteer_state(self.get("VOLUNTEER#" + actor)) == "approved"}
 
     def review(self, case_id, body, actor):
         from services.api.models import Review
@@ -154,7 +187,8 @@ class Workflow:
 
     def volunteers(self):
         for row in self.list("VOLUNTEERS"):
-            yield {**row, "availability":float(row["availability"]),
+            yield {**row, "verified":self.volunteer_state(row) == "approved",
+                   "availability":float(row["availability"]),
                    "reliability":float(row["reliability"]) if row.get("reliability") is not None else None,
                    "location":list(map(float,row["location"])) if row.get("location") else None}
 
@@ -269,18 +303,28 @@ def dispatch(workflow, method, path, claims, body):
         if not actor or role not in groups:
             raise PermissionError("This action requires the appropriate account")
 
+    def require_volunteer():
+        if not actor or "coordinator" in groups:
+            raise PermissionError("Sign in with a volunteer account")
+        profile = workflow.get("VOLUNTEER#" + actor)
+        if workflow.volunteer_state(profile) != "approved":
+            raise PermissionError("Your volunteer profile needs coordinator approval")
+
     if method in {"GET","PUT"} and parts == ["api","volunteers","profile"]:
-        if not actor:
-            raise PermissionError("Sign in to save a profile")
+        if not actor or "coordinator" in groups:
+            raise PermissionError("Sign in with a volunteer account")
         if method == "PUT":
             return 200, workflow.save_profile(actor, body, "volunteer" in groups)
         profile = workflow.get("VOLUNTEER#" + actor)
-        return 200, {field:profile[field] for field in
-                     ("display_name","location","contact","share_contact","availability") if field in profile}
+        return 200, {**{field:profile[field] for field in
+                     ("display_name","location","contact","share_contact","availability") if field in profile},
+                     "approval":workflow.volunteer_state(profile)}
     if method == "POST" and len(parts) == 4 and parts[:2] == ["api","cases"]:
         case_id, action = parts[2:]
-        if action in {"contact","photo-upload","photo"}:
+        if action in {"contact","update","photo-upload","photo"}:
             case = workflow.reporter_access(case_id, body.get("reporter_access"))
+            if action == "update":
+                return 200, workflow.request_update(case)
             if action == "contact":
                 return 200, workflow.reporter_contact(case)
             if case["status"] != "new" or case.get("report_photo"):
@@ -311,18 +355,20 @@ def dispatch(workflow, method, path, claims, body):
                                   "ResponseContentDisposition":"attachment",
                                   **({"VersionId":photo["version"]} if photo.get("version") else {})}, ExpiresIn=180)}
     if method == "GET" and parts == ["api", "assignments"] and "coordinator" not in groups:
-        require("volunteer")
+        require_volunteer()
         tasks = []
         for row in workflow.list("VOLUNTEER#" + actor):
             task = {name:value for name,value in row.items() if name in
                     {"id","status","expires_at","area","notes","case_id"}}
+            case = workflow.get("CASE#" + row["case_id"])
+            task.update({field:case[field] for field in
+                         ("species","count","requested_help","observations","flags") if field in case})
             if row["status"] in {"accepted","pending_verification"}:
-                case = workflow.get("CASE#" + row["case_id"])
                 task["location"] = case.get("location")
             tasks.append(task)
         return 200, tasks
     if method == "POST" and parts == ["api","uploads","presign"]:
-        require("volunteer")
+        require_volunteer()
         key = body.get("assignment_id")
         if not isinstance(key, str):
             raise ValueError("Assignment ID is required")
@@ -339,7 +385,10 @@ def dispatch(workflow, method, path, claims, body):
     if method == "POST" and len(parts) == 4 and parts[:2] == ["api","assignments"]:
         key, action = parts[2:]
         privileged = action in {"verify","cancel"}
-        require("coordinator" if privileged else "volunteer")
+        if privileged:
+            require("coordinator")
+        else:
+            require_volunteer()
         object_key = body.get("object_key") if action == "complete" else None
         version = workflow.validate_evidence(key, actor, object_key) if object_key is not None else None
         status = change(workflow.client, workflow.table, key, actor, action,
@@ -347,6 +396,13 @@ def dispatch(workflow, method, path, claims, body):
         return 200, {"id":key,"status":status}
 
     require("coordinator")
+    if method == "GET" and parts == ["api","volunteers"]:
+        return 200, [{**{field:row[field] for field in
+                         ("id","display_name","contact","availability","tasks") if field in row},
+                      "approval":workflow.volunteer_state(row)}
+                     for row in workflow.list("VOLUNTEERS")]
+    if method == "PATCH" and len(parts) == 4 and parts[:2] == ["api","volunteers"] and parts[3] == "review":
+        return 200, workflow.review_volunteer(parts[2], body.get("approval"), actor)
     if method == "PATCH" and len(parts) == 4 and parts[:2] == ["api","cases"] and parts[3] == "review":
         return 200, workflow.review(parts[2], body, actor)
     if method == "POST" and parts in (["api","matches","preview"], ["api","assignments"]):

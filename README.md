@@ -137,3 +137,16 @@ The local SQLite demo supports manual coordinates and text evidence.
 The shelter image was generated with Figma AI for the PawShield landing page.
 Instrument Serif is distributed under the SIL Open Font License. A copy is
 included in `apps/web/public/instrument-serif-OFL.txt`.
+
+## Workspaces and access
+
+- Reporters submit and track without an account. The saved receipt on the
+  reporting device unlocks delivery updates and any contact details the
+  assigned volunteer chose to share.
+- Volunteers create and confirm an account, then submit a profile for approval.
+  Approved volunteers see the requests offered to them, can accept or decline
+  them, and can submit delivery notes and review their history.
+- Coordinators are invited through the Cognito coordinator group. Their
+  dashboard shows cases, who holds an assignment, and volunteer profiles.
+  Coordinators can approve or suspend volunteers without changing passwords.
+  A suspended profile is excluded from matching and loses volunteer API access.

@@ -3,7 +3,11 @@ export type AccountView = Role | "reporter";
 export type Config = {apiUrl: string; auth?: {clientId: string; loginUrl: string}};
 export type Session = {token: string; groups: Role[]; expires: number; username: string};
 export type Case = {id: string; area: string; species: string; status: string; urgency: number; observations?: string; offer_id?: string; requested_help?: string; report_photo?: unknown};
-export type Task = {id: string; area: string; status: string; expires_at: number; location?: [number,number] | null; notes?: string; object_key?: string};
+export type Task = {id: string; case_id?: string; volunteer_id?: string; species?: string; count?: number; requested_help?: string; observations?: string; flags?: string[]; area: string; status: string; expires_at: number; location?: [number,number] | null; notes?: string; object_key?: string};
+export type Volunteer = {
+  id: string; display_name?: string; contact?: string; availability?: number;
+  approval: "pending" | "approved" | "suspended";
+};
 export type Stock = {available: number; reserved: number};
 export type Candidate = {resource_id: string; volunteer_id: string; quantity: number; distance_km: number; proximity_km?: number; volunteer_name?: string; score: number; components: Record<string,number>; notes?: string[]};
 export type Match = {ranked: Candidate[]; rejected: {resource_id: string; volunteer_id: string; reasons: string[]}[]};

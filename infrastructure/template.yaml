@@ -155,6 +155,26 @@ Resources:
             Method: POST
             Auth:
               Authorizer: NONE
+        VolunteerDirectory:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/volunteers
+            Method: GET
+        VolunteerReview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/volunteers/{id}/review
+            Method: PATCH
+        ReporterUpdate:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases/{id}/update
+            Method: POST
+            Auth:
+              Authorizer: NONE
         ReadVolunteerProfile:
           Type: HttpApi
           Properties:

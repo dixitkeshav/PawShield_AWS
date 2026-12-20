@@ -68,9 +68,31 @@ class AwsWorkflowTest(unittest.TestCase):
                                UpdateExpression="SET #loc=:value",
                                ExpressionAttributeNames={"#loc":"location"},
                                ExpressionAttributeValues={":value":{"L":[{"N":"26.919"},{"N":"75.806"}]}})
+            applicant = {"sub":"applicant"}
+            call("PUT","volunteers/profile",applicant,display_name="Applicant",
+                 latitude=26.919,longitude=75.806)
+            with self.assertRaises(PermissionError):
+                call("GET","assignments",applicant)
+            with self.assertRaises(PermissionError):
+                call("GET","volunteers",applicant)
+            with self.assertRaises(PermissionError):
+                call("PATCH","volunteers/applicant/review",applicant,approval="approved")
+            directory = call("GET","volunteers",coordinator)
+            self.assertIn(("applicant","pending"), [(row["id"],row["approval"]) for row in directory])
+            call("PATCH","volunteers/applicant/review",coordinator,approval="approved")
+            self.assertEqual(call("GET","assignments",applicant), [])
+            call("PATCH","volunteers/applicant/review",coordinator,approval="suspended")
+            with self.assertRaises(PermissionError):
+                call("GET","assignments",applicant)
             case, offer, proof = make_offer()
             _, other, _ = make_offer()
             self.assertEqual(workflow.stock()["available"], 1)
+            assigned = next(row for row in call("GET","assignments",volunteer) if row["id"] == offer)
+            self.assertEqual((assigned["case_id"],assigned["species"],assigned["count"]),(case,"dog",1))
+            self.assertNotIn("location",assigned)
+            self.assertNotIn("reporter_access_hash",assigned)
+            with self.assertRaises(PermissionError):
+                call("GET","cases",volunteer)
             with self.assertRaises(PermissionError):
                 call("POST",f"assignments/{offer}/accept",stranger)
             call("POST",f"assignments/{offer}/accept",volunteer)
@@ -82,11 +104,20 @@ class AwsWorkflowTest(unittest.TestCase):
             s3.put_object(Bucket=bucket,Key=upload["object_key"],Body=b"fixture",ContentType="image/png")
             call("POST",f"assignments/{offer}/complete",volunteer,notes="Kit delivered.",
                  object_key=upload["object_key"])
+            self.assertEqual(call("POST",f"cases/{case}/update",**proof)["notes"],"Kit delivered.")
+            self.assertNotIn("notes",call("GET",f"cases/{case}"))
+            with self.assertRaises(PermissionError):
+                call("POST",f"cases/{case}/update",reporter_access="invalid")
             self.assertIn("url",call("GET",f"evidence/{offer}/download",coordinator))
             call("POST",f"assignments/{offer}/verify",coordinator)
             call("POST",f"assignments/{offer}/verify",coordinator)
             self.assertEqual(call("GET","cases/"+case)["status"], "completed")
             self.assertEqual(call("POST",f"cases/{case}/contact",**proof), {})
             self.assertEqual(call("GET","dashboard/metrics",coordinator)["completed"], 1)
+            other_case = next(row["case_id"] for row in call("GET","assignments",volunteer) if row["id"]==other)
+            call("POST",f"assignments/{other}/decline",volunteer)
+            other_report = workflow.case(other_case)
+            self.assertEqual(workflow.request_update(other_report)["assignment_status"],"declined")
+            self.assertIn(other,[row["id"] for row in call("GET","assignments",volunteer) if row["status"]=="declined"])
             stock = workflow.stock()
             self.assertEqual((stock["available"],stock["reserved"]), (0,0))
