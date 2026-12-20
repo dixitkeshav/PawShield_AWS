@@ -1,10 +1,11 @@
 export type Role = "coordinator" | "volunteer";
+export type AccountView = Role | "reporter";
 export type Config = {apiUrl: string; auth?: {clientId: string; loginUrl: string}};
 export type Session = {token: string; groups: Role[]; expires: number; username: string};
-export type Case = {id: string; area: string; species: string; status: string; urgency: number; observations?: string; offer_id?: string};
-export type Task = {id: string; area: string; status: string; expires_at: number; notes?: string; object_key?: string};
+export type Case = {id: string; area: string; species: string; status: string; urgency: number; observations?: string; offer_id?: string; requested_help?: string; report_photo?: unknown};
+export type Task = {id: string; area: string; status: string; expires_at: number; location?: [number,number] | null; notes?: string; object_key?: string};
 export type Stock = {available: number; reserved: number};
-export type Candidate = {resource_id: string; volunteer_id: string; quantity: number; distance_km: number; score: number; components: Record<string,number>; notes?: string[]};
+export type Candidate = {resource_id: string; volunteer_id: string; quantity: number; distance_km: number; proximity_km?: number; volunteer_name?: string; score: number; components: Record<string,number>; notes?: string[]};
 export type Match = {ranked: Candidate[]; rejected: {resource_id: string; volunteer_id: string; reasons: string[]}[]};
 export type Upload = {url: string; fields: Record<string,string>; object_key: string};
 
@@ -12,7 +13,7 @@ declare global {
   interface Window { PAWSHIELD_CONFIG?: Config }
 }
 
-export async function api<T>(path: string, role?: Role, session?: Session | null, method = "GET", body?: unknown): Promise<T> {
+export async function api<T>(path: string, role?: AccountView, session?: Session | null, method = "GET", body?: unknown): Promise<T> {
   const config = window.PAWSHIELD_CONFIG;
   if (!config) throw Error("PawShield’s connection settings are unavailable.");
   const headers = new Headers();

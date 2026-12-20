@@ -46,7 +46,9 @@ def preview(case, resources, volunteers, *, authorized, max_km=15):
                               availability=volunteer["availability"],
                               reliability=min(1, max(0, volunteer.get("reliability") or 0)),
                               capacity=(resource["capacity"]-quantity)/resource["capacity"])
-            ranked.append({**pair, "distance_km": round(distance, 2), "quantity": quantity,
+            ranked.append({**pair, "volunteer_name": volunteer.get("display_name"),
+                           "proximity_km": round(distance_km(points[0], points[2]), 2),
+                           "distance_km": round(distance, 2), "quantity": quantity,
                            "score": sum(WEIGHTS[k]*v for k, v in components.items()),
                            "components": components,
                            "notes": ["Unknown reliability scores zero"] if volunteer.get("reliability") is None else []})

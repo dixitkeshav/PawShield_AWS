@@ -10,7 +10,8 @@ Resources:
     Type: AWS::Cognito::UserPool
     Properties:
       AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: true
+        AllowAdminCreateUserOnly: false
+      AutoVerifiedAttributes: [email]
   LoginDomain:
     Type: AWS::Cognito::UserPoolDomain
     Properties:
@@ -48,7 +49,7 @@ Resources:
       CorsConfiguration:
         AllowOrigins: [!Ref AllowedOrigin]
         AllowHeaders: [Authorization, Content-Type]
-        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        AllowMethods: [GET, POST, PATCH, PUT, OPTIONS]
       Auth:
         DefaultAuthorizer: Users
         Authorizers:
@@ -110,6 +111,7 @@ Resources:
       Timeout: 10
       Environment:
         Variables:
+          COGNITO_CLIENT_ID: !Ref WebClient
           TABLE_NAME: !Ref Inventory
           EVIDENCE_BUCKET: !Ref Evidence
       Policies:
@@ -122,8 +124,79 @@ Resources:
               Resource: !Sub '${Inventory.Arn}/index/ByScope'
             - Effect: Allow
               Action: [s3:PutObject, s3:GetObject, s3:GetObjectVersion]
-              Resource: !Sub '${Evidence.Arn}/evidence/*'
+              Resource:
+                - !Sub '${Evidence.Arn}/evidence/*'
+                - !Sub '${Evidence.Arn}/reports/*'
+            - Effect: Allow
+              Action: geo-places:ReverseGeocode
+              Resource: !Sub 'arn:${AWS::Partition}:geo-places:${AWS::Region}::provider/default'
       Events:
+        Signup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/accounts/signup
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        ConfirmSignup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/accounts/confirm
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Area:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/location/area
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        ReadVolunteerProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/volunteers/profile
+            Method: GET
+        VolunteerProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/volunteers/profile
+            Method: PUT
+        ReporterContact:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases/{id}/contact
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        ReportUpload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases/{id}/photo-upload
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        ReportPhoto:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases/{id}/photo
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        ReportDownload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/cases/{id}/photo
+            Method: GET
         Upload:
           Type: HttpApi
           Properties:

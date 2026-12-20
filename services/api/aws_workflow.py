@@ -1,4 +1,6 @@
 """Cloud case workflow on DynamoDB. Assignment balance writes use aws_inventory."""
+from hashlib import sha256
+from hmac import compare_digest
 import json
 import os
 import time
@@ -76,8 +78,49 @@ class Workflow:
         item.update(pk="CASE#"+key, id=key, scope="CASES", sort=f"{time.time_ns():020d}#{key}",
                     state="new", urgency=urgency(data.flags), task="kit",
                     location=[Decimal(str(data.latitude)),Decimal(str(data.longitude))])
+        access = token_urlsafe(24)
+        item["reporter_access_hash"] = sha256(access.encode()).hexdigest()
         self.create(item)
-        return {"id":key, "status":"new"}
+        return {"id":key, "status":"new", "reporter_access":access}
+
+    def reporter_access(self, case_id, supplied):
+        case = self.case(case_id)
+        expected = case.get("reporter_access_hash")
+        if not expected or not isinstance(supplied, str) or not compare_digest(
+            expected, sha256(supplied.encode()).hexdigest()
+        ):
+            raise PermissionError("Reporter access is required")
+        return case
+
+    def reporter_contact(self, case):
+        if case["status"] not in {"accepted", "pending_verification"}:
+            return {}
+        assignment = self.get("ASSIGNMENT#" + case["offer_id"])
+        profile = self.get("VOLUNTEER#" + assignment["volunteer_id"])
+        if not profile.get("share_contact") or not profile.get("contact"):
+            return {}
+        return {"name":profile.get("display_name") or "Assigned volunteer", "contact":profile["contact"]}
+
+    def save_profile(self, actor, body, verified):
+        from services.api.models import VolunteerProfile
+        data = VolunteerProfile.model_validate(body)
+        profile = self.get("VOLUNTEER#" + actor)
+        fields = {
+            "scope":"VOLUNTEERS", "sort":actor, "id":actor, "verified":verified,
+            "tasks":profile.get("tasks", ["kit"]), "availability":int(data.available),
+            "location":[Decimal(str(data.latitude)), Decimal(str(data.longitude))],
+            "display_name":data.display_name.strip(), "contact":data.contact.strip(),
+            "share_contact":data.share_contact,
+        }
+        if len(fields["display_name"]) < 2 or (data.share_contact and not fields["contact"]):
+            raise ValueError("Volunteer name and a valid contact are required")
+        self.client.update_item(
+            TableName=self.table, Key=self.encode({"pk":"VOLUNTEER#" + actor}),
+            UpdateExpression="SET " + ", ".join(f"#f{i}=:v{i}" for i in range(len(fields))),
+            ExpressionAttributeNames={f"#f{i}":name for i,name in enumerate(fields)},
+            ExpressionAttributeValues=self.encode({f":v{i}":value for i,value in enumerate(fields.values())}),
+        )
+        return {"verified":verified}
 
     def review(self, case_id, body, actor):
         from services.api.models import Review
@@ -116,7 +159,9 @@ class Workflow:
                    "location":list(map(float,row["location"])) if row.get("location") else None}
 
     def matches(self, case):
-        case = {**case, "location":list(map(float, case["location"])), "count":int(case["count"])}
+        help_requested = case.get("requested_help", "unsure")
+        task = help_requested if help_requested in {"food_water", "welfare_check"} else case["task"]
+        case = {**case, "task":task, "location":list(map(float, case["location"])), "count":int(case["count"])}
         return preview(case, [self.stock()], list(self.volunteers()), authorized=True)
 
     def evidence_assignment(self, key, actor=None):
@@ -129,9 +174,12 @@ class Workflow:
         assignment = self.evidence_assignment(assignment_id, actor)
         if assignment["status"] != "accepted":
             raise Conflict("Assignment is not accepting evidence")
-        if content_type not in PHOTO_TYPES:
+        return self.presign_photo(f"evidence/{assignment_id}/", content_type)
+
+    def presign_photo(self, prefix, content_type):
+        if not isinstance(content_type, str) or content_type not in PHOTO_TYPES:
             raise ValueError("Unsupported evidence format")
-        key = f"evidence/{assignment_id}/{uuid4().hex}"
+        key = f"{prefix}{uuid4().hex}"
         fields = {"Content-Type": content_type}
         upload = self.s3.generate_presigned_post(
             self.bucket, key, Fields=fields,
@@ -141,10 +189,12 @@ class Workflow:
         return {"object_key":key, **upload}
 
     def validate_evidence(self, assignment_id, actor, object_key):
+        self.evidence_assignment(assignment_id, actor)
+        return self.validate_photo(f"evidence/{assignment_id}/", object_key)
+
+    def validate_photo(self, prefix, object_key):
         from botocore.exceptions import ClientError
         from re import fullmatch
-        self.evidence_assignment(assignment_id, actor)
-        prefix = f"evidence/{assignment_id}/"
         if not isinstance(object_key, str) or not object_key.startswith(prefix) or not fullmatch(
             r"[0-9a-f]{32}", object_key[len(prefix):]
         ):
@@ -170,7 +220,7 @@ class Workflow:
         item = {**pick, "pk":"ASSIGNMENT#"+key, "id":key, "case_id":case["id"],
                 "area":case["area"], "status":"offered", "expires_at":now+900,
                 "scope":"VOLUNTEER#"+pick["volunteer_id"], "sort":f"{time.time_ns():020d}#{key}"}
-        for field in ("components", "score", "distance_km", "notes"):
+        for field in ("components", "score", "distance_km", "proximity_km", "volunteer_name", "notes"):
             del item[field]
         values = {":approved":"approved", ":next":key}
         condition = "#state=:approved AND attribute_not_exists(offer_id)"
@@ -219,11 +269,58 @@ def dispatch(workflow, method, path, claims, body):
         if not actor or role not in groups:
             raise PermissionError("This action requires the appropriate account")
 
+    if method in {"GET","PUT"} and parts == ["api","volunteers","profile"]:
+        if not actor:
+            raise PermissionError("Sign in to save a profile")
+        if method == "PUT":
+            return 200, workflow.save_profile(actor, body, "volunteer" in groups)
+        profile = workflow.get("VOLUNTEER#" + actor)
+        return 200, {field:profile[field] for field in
+                     ("display_name","location","contact","share_contact","availability") if field in profile}
+    if method == "POST" and len(parts) == 4 and parts[:2] == ["api","cases"]:
+        case_id, action = parts[2:]
+        if action in {"contact","photo-upload","photo"}:
+            case = workflow.reporter_access(case_id, body.get("reporter_access"))
+            if action == "contact":
+                return 200, workflow.reporter_contact(case)
+            if case["status"] != "new" or case.get("report_photo"):
+                raise Conflict("This report has closed its photo upload")
+            prefix = f"reports/{case_id}/"
+            if action == "photo-upload":
+                return 200, workflow.presign_photo(prefix, body.get("content_type"))
+            object_key = body.get("object_key")
+            version = workflow.validate_photo(prefix, object_key)
+            try:
+                workflow.client.update_item(
+                    TableName=workflow.table, Key=workflow.encode({"pk":"CASE#"+case_id}),
+                    UpdateExpression="SET report_photo=:photo",
+                    ConditionExpression="#state=:new AND attribute_not_exists(report_photo)",
+                    ExpressionAttributeNames={"#state":"state"},
+                    ExpressionAttributeValues=workflow.encode({":new":"new",":photo":{"key":object_key,"version":version}}),
+                )
+            except workflow.client.exceptions.ConditionalCheckFailedException as error:
+                raise Conflict("This report has closed its photo upload") from error
+            return 200, {"attached":True}
+    if method == "GET" and len(parts) == 4 and parts[:2] == ["api","cases"] and parts[3] == "photo":
+        require("coordinator")
+        photo = workflow.case(parts[2]).get("report_photo")
+        if not photo:
+            raise Missing("Report has no photo")
+        return 200, {"url":workflow.s3.generate_presigned_url(
+            "get_object", Params={"Bucket":workflow.bucket,"Key":photo["key"],
+                                  "ResponseContentDisposition":"attachment",
+                                  **({"VersionId":photo["version"]} if photo.get("version") else {})}, ExpiresIn=180)}
     if method == "GET" and parts == ["api", "assignments"] and "coordinator" not in groups:
         require("volunteer")
-        return 200, [{k:v for k,v in row.items() if k in
-                      {"id","status","expires_at","area","notes","case_id"}}
-                     for row in workflow.list("VOLUNTEER#"+actor)]
+        tasks = []
+        for row in workflow.list("VOLUNTEER#" + actor):
+            task = {name:value for name,value in row.items() if name in
+                    {"id","status","expires_at","area","notes","case_id"}}
+            if row["status"] in {"accepted","pending_verification"}:
+                case = workflow.get("CASE#" + row["case_id"])
+                task["location"] = case.get("location")
+            tasks.append(task)
+        return 200, tasks
     if method == "POST" and parts == ["api","uploads","presign"]:
         require("volunteer")
         key = body.get("assignment_id")
@@ -265,13 +362,46 @@ def dispatch(workflow, method, path, claims, body):
     if method == "GET" and parts in (["api","cases"],["api","dashboard","metrics"],["api","assignments"]):
         cases = [workflow.case(item["id"]) for item in workflow.list("CASES")]
         if parts[-1] == "cases":
-            return 200, [{k:v for k,v in row.items() if k not in {"pk","scope","sort","location","state"}}
+            return 200, [{k:v for k,v in row.items() if k not in {"pk","scope","sort","location","state","reporter_access_hash"}}
                          for row in cases]
         if parts[-1] == "assignments":
             return 200, [workflow.get("ASSIGNMENT#"+row["offer_id"]) for row in cases if row.get("offer_id")]
         return 200, {state:sum(row["status"] == state for row in cases) for state in
                      ("new","approved","offered","accepted","pending_verification","completed")}
     raise Missing("Route not found")
+
+
+def account_request(path, body, identity, client_id):
+    from botocore.exceptions import ClientError
+    from services.api.models import ConfirmSignup, Signup
+
+    try:
+        if path.endswith("/signup"):
+            data = Signup.model_validate_json(body)
+            result = identity.sign_up(
+                ClientId=client_id, Username=data.username, Password=data.password,
+                UserAttributes=[{"Name":"email","Value":data.email}],
+            )
+            return 201, {"confirmed":result.get("UserConfirmed", False)}
+        data = ConfirmSignup.model_validate_json(body)
+        identity.confirm_sign_up(ClientId=client_id, Username=data.username,
+                                 ConfirmationCode=data.code)
+        return 200, {"confirmed":True}
+    except ValueError:
+        return 422, {"detail":"Check your account details and try again."}
+    except ClientError as error:
+        reason = error.response["Error"]["Code"]
+        failures = {
+            "UsernameExistsException":(409,"That username is unavailable."),
+            "InvalidPasswordException":(422,"Use at least eight characters, including uppercase, lowercase, a number and a symbol."),
+            "CodeMismatchException":(422,"The confirmation code is incorrect."),
+            "ExpiredCodeException":(422,"The confirmation code expired."),
+            "TooManyRequestsException":(429,"Too many attempts. Please try again later."),
+            "LimitExceededException":(429,"Too many attempts. Please try again later."),
+            "CodeDeliveryFailureException":(502,"Cognito could not send the confirmation email."),
+        }
+        code, detail = failures.get(reason,(400,"Cognito could not complete this account request."))
+        return code, {"detail":detail}
 
 
 def handler(event, context):
@@ -283,6 +413,29 @@ def handler(event, context):
     if method == "GET" and path == "/api/health":
         return {"statusCode":200,"headers":{"content-type":"application/json"},
                 "body":json.dumps({"status":"ok","mode":"aws"})}
+    if method == "POST" and path in {"/api/accounts/signup","/api/accounts/confirm"}:
+        code, result = account_request(path, event.get("body") or "{}", boto3.client("cognito-idp"),
+                                       os.environ["COGNITO_CLIENT_ID"])
+        return {"statusCode":code,"headers":{"content-type":"application/json","cache-control":"no-store"},
+                "body":json.dumps(result)}
+    if method == "POST" and path == "/api/location/area":
+        from botocore.exceptions import BotoCoreError, ClientError
+        from services.api.models import Coordinates
+        try:
+            coords = Coordinates.model_validate_json(event.get("body") or "{}")
+        except ValueError:
+            return {"statusCode":422,"body":json.dumps({"detail":"Enter valid coordinates"})}
+        try:
+            result = boto3.client("geo-places").reverse_geocode(
+                QueryPosition=[coords.longitude,coords.latitude], MaxResults=1, IntendedUse="Storage",
+            )
+        except (BotoCoreError, ClientError):
+            return {"statusCode":502,"body":json.dumps({"detail":"Area lookup unavailable. Enter your area manually."})}
+        address = next(iter(result.get("ResultItems", [])), {}).get("Address", {})
+        parts = [address.get("SubDistrict"), address.get("Locality"), address.get("District")]
+        area = ", ".join(dict.fromkeys(part for part in parts if part))[:100]
+        return {"statusCode":200,"headers":{"content-type":"application/json","cache-control":"no-store"},
+                "body":json.dumps({"area":area})}
     claims = event["requestContext"].get("authorizer", {}).get("jwt", {}).get("claims", {})
     region = os.environ["AWS_REGION"]
     s3 = boto3.client("s3", endpoint_url=f"https://s3.{region}.amazonaws.com",

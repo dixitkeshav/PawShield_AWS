@@ -40,26 +40,41 @@ class AwsWorkflowTest(unittest.TestCase):
             def call(method, route, actor=None, **body):
                 return dispatch(workflow, method, "/api/"+route, actor or {}, body)[1]
 
+            call("PUT","volunteers/profile",volunteer,display_name="Demo volunteer",
+                 latitude=26.919,longitude=75.806,contact="volunteer@example.com",share_contact=True)
+            self.assertEqual(call("GET","volunteers/profile",volunteer)["display_name"], "Demo volunteer")
+
             def make_offer():
-                case = call("POST","cases", species="dog", area="Fictional Jaipur", count=1,
-                            latitude=26.917, longitude=75.803)["id"]
+                report = call("POST","cases", species="dog", area="Fictional Jaipur", count=1,
+                              latitude=26.917, longitude=75.803, requested_help="shelter_kit")
+                case = report["id"]
+                proof = {"reporter_access":report["reporter_access"]}
+                with self.assertRaises(PermissionError):
+                    call("POST",f"cases/{case}/contact",reporter_access="bad")
+                self.assertEqual(call("POST",f"cases/{case}/contact",**proof), {})
+                photo = call("POST",f"cases/{case}/photo-upload",content_type="image/png",**proof)
+                s3.put_object(Bucket=bucket,Key=photo["object_key"],Body=b"fixture",ContentType="image/png")
+                self.assertEqual(call("POST",f"cases/{case}/photo",object_key=photo["object_key"],**proof), {"attached":True})
+                self.assertIn("url",call("GET",f"cases/{case}/photo",coordinator))
+                self.assertNotIn("reporter_access_hash",call("GET","cases",coordinator)[0])
                 self.assertEqual(call("GET", "cases/"+case), {"id":case,"status":"new"})
                 call("PATCH", "cases/"+case+"/review", coordinator, status="approved")
                 pairing = call("POST","matches/preview",coordinator,case_id=case)
                 self.assertEqual(pairing["ranked"][0]["volunteer_id"], "volunteer")
-                return case, call("POST","assignments",coordinator,case_id=case)["id"]
+                return case, call("POST","assignments",coordinator,case_id=case)["id"], proof
 
             # Move the fictional volunteer near the kit. No real coordinates are required.
             client.update_item(TableName="workflow",Key=workflow.encode({"pk":"VOLUNTEER#volunteer"}),
                                UpdateExpression="SET #loc=:value",
                                ExpressionAttributeNames={"#loc":"location"},
                                ExpressionAttributeValues={":value":{"L":[{"N":"26.919"},{"N":"75.806"}]}})
-            case, offer = make_offer()
-            _, other = make_offer()
+            case, offer, proof = make_offer()
+            _, other, _ = make_offer()
             self.assertEqual(workflow.stock()["available"], 1)
             with self.assertRaises(PermissionError):
                 call("POST",f"assignments/{offer}/accept",stranger)
             call("POST",f"assignments/{offer}/accept",volunteer)
+            self.assertEqual(call("POST",f"cases/{case}/contact",**proof)["contact"], "volunteer@example.com")
             with self.assertRaises(Conflict):
                 call("POST",f"assignments/{other}/accept",volunteer)
             call("POST",f"assignments/{offer}/accept",volunteer)
@@ -71,6 +86,7 @@ class AwsWorkflowTest(unittest.TestCase):
             call("POST",f"assignments/{offer}/verify",coordinator)
             call("POST",f"assignments/{offer}/verify",coordinator)
             self.assertEqual(call("GET","cases/"+case)["status"], "completed")
+            self.assertEqual(call("POST",f"cases/{case}/contact",**proof), {})
             self.assertEqual(call("GET","dashboard/metrics",coordinator)["completed"], 1)
             stock = workflow.stock()
             self.assertEqual((stock["available"],stock["reserved"]), (0,0))

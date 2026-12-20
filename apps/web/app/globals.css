@@ -1,4 +1,7 @@
+/* Hallmark v2.0.0 | custom polish | civic editorial | interactive ShelterGrid stage */
+/* Critique: separate the public landing from operational workspaces and preserve direct task actions. */
 @import "tailwindcss";
+@import "@astryxdesign/core/astryx.css";
 
 @theme inline {
   --color-background: #f4f4ea;
@@ -7,7 +10,10 @@
   --color-card: #fffef8;
   --color-border: #8a9d90;
   --color-primary: #245545;
-  --color-primary-foreground: #ffffff;
+  --color-primary-foreground: #fffef8;
+  --color-notice: #f5e4bd;
+  --color-match: #eef4e5;
+  --color-accent-ink: #18332b;
   --color-accent: #def0b6;
   --color-ring: #936300;
   --color-secondary: #def0b6;
@@ -22,3 +28,29 @@ body {
   background: var(--color-background);
   color: var(--color-foreground);
 }
+
+html, body {overflow-x: clip;}
+:root {--landing-ink:#17372c;--landing-stage:#dce8ca;--landing-line:#b8cab2;--display-face:Georgia,serif;}
+:focus-visible {outline:2px solid var(--color-ring);outline-offset:3px;}
+.site-header,.role-links {display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;padding:1.2rem 0;}
+.wordmark {font-weight:750;cursor:pointer;}
+.wordmark span {font-size:.78rem;font-weight:500;margin-left:.55rem;color:var(--color-muted-foreground);}
+.landing-stage {display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,1fr);gap:clamp(1.25rem,4vw,4rem);align-items:center;padding:clamp(1.25rem,4vw,4rem);background:var(--landing-stage);color:var(--landing-ink);border-radius:1.5rem;}
+.landing-copy h1 {font-family:var(--display-face);font-size:clamp(3.25rem,7.5vw,7rem);line-height:.88;letter-spacing:-.063em;min-width:0;overflow-wrap:break-word;}
+.landing-copy p {max-width:29ch;margin:1.35rem 0;}
+.shelter-stage {width:100%;aspect-ratio:1.18;border:0;border-radius:.8rem;background:var(--color-card);}
+.journey {margin-top:2rem;padding-block:1.5rem;border-block:1px solid var(--landing-line);}
+.journey h2,.role-links h2 {font-weight:700;font-size:1.25rem;}
+.journey p,.role-links p {margin:.75rem 0;color:var(--color-muted-foreground);}
+.journey-steps,.workspace-nav {display:flex;flex-wrap:wrap;gap:.6rem;margin:1rem 0;}
+.journey-steps button {padding:.55rem .8rem;border:1px solid var(--landing-line);border-radius:.45rem;cursor:pointer;}
+.journey-steps button[aria-pressed="true"] {background:var(--color-accent);color:var(--color-accent-ink);border-color:var(--color-primary);}
+@media(max-width:700px) {.landing-stage {grid-template-columns:minmax(0,1fr);}.shelter-stage {max-height:22rem;}}
+@media(prefers-reduced-motion:reduce) {*,*::before,*::after {transition:none!important;animation:none!important;}}
+
+.landing-copy h1,.journey h2 {text-wrap:balance;}
+button:active {transform:translateY(1px);}
+button:disabled {cursor:not-allowed;opacity:.55;}
+::selection {background:var(--color-accent);color:var(--color-accent-ink);}
+html {scrollbar-color:var(--color-border) var(--color-background);}
+input,textarea {caret-color:var(--color-primary);}

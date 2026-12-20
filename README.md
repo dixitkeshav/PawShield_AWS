@@ -107,3 +107,27 @@ It does not verify real Cognito, browser-to-S3 uploads, IAM, or AWS quotas.
 
 Reporter photos, resource administration, and user self-service onboarding are
 outside the current cloud workflow. Use only fictional data for the demo.
+
+### Accounts, location and contact
+
+Visitors can report and track as guests or create a Cognito account with email confirmation. Managed sign-in remains on Cognito. Team
+roles are assigned through Cognito groups. A volunteer can save a profile
+before approval, then sign out and back in after an administrator adds
+them to the volunteer group. Saving the profile as an approved volunteer
+makes it eligible for matching when marked available. Coordinator access
+still requires its own group.
+
+Automatic area lookup uses Amazon Location Places when a visitor grants
+browser location permission. Coordinates remain editable and private.
+Only coarse address components are returned by the lookup. The existing
+stock supports shelter kits and bedding; food, water and welfare requests
+remain visible to coordinators and require matching inventory before an
+offer can be issued.
+
+Reporter photos are optional and stored privately. A report receipt is saved
+on the submitting browser and used to attach a photo and retrieve an opted-in
+volunteer contact during an active assignment. Other browsers can use the
+tracking code to view status. Volunteers can review ongoing and past tasks.
+
+These AWS features require a full SAM and frontend deployment together.
+The local SQLite demo supports manual coordinates and text evidence.

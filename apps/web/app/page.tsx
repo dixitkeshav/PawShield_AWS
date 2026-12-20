@@ -1,18 +1,38 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { Button as AstryxButton } from "@astryxdesign/core/Button";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { api, stateLabel, type Case, type Match, type Role, type Session, type Stock, type Task, type Upload } from "@/lib/api";
+import { api, stateLabel, type AccountView, type Case, type Match, type Role, type Session, type Stock, type Task, type Upload } from "@/lib/api";
 import { finishSignIn, signIn, signOut } from "@/lib/auth";
 
 type Dashboard = {cases: Case[]; stock: Stock[]; metrics: {completed: number}; tasks: Task[]};
-type View = "report" | Role;
+type View = "home" | "report" | "track" | "signup" | Role;
+type Profile = {display_name?: string; location?: [number,number]; contact?: string; share_contact?: boolean; availability?: number};
+type Receipt = {id: string; reporter_access?: string; area: string};
+const journey = [
+  {title:"Report what you see",detail:"Share an area, the help needed, and an optional photo.",action:"Report an animal"},
+  {title:"Find who can help",detail:"Coordinators compare nearby volunteers, available kits, and travel distance.",action:"Coordinator sign-in"},
+  {title:"Follow the delivery",detail:"Volunteers accept a task and share proof. Reporters can track its progress.",action:"Track a report"},
+];
+function activeTask(task: Task) {
+  return (task.status === "offered" && task.expires_at * 1000 > Date.now()) ||
+    ["accepted","pending_verification"].includes(task.status);
+}
+function devicePosition() {
+  return new Promise<{latitude: number; longitude: number}>((resolve,reject)=>{
+    if (!navigator.geolocation) {reject(Error("Location is unavailable on this device."));return;}
+    navigator.geolocation.getCurrentPosition(({coords})=>resolve({
+      latitude:Number(coords.latitude.toFixed(5)),longitude:Number(coords.longitude.toFixed(5)),
+    }),()=>reject(Error("Location could not be read. You can enter coordinates manually.")),{timeout:10000});
+  });
+}
 const fieldClass = "min-h-11 w-full rounded-lg border border-border bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring";
 
 export default function PawShield() {
-  const [view,setView] = useState<View>("report");
+  const [view,setView] = useState<View>("home");
   const [session,setSession] = useState<Session | null>(null);
   const [cloud,setCloud] = useState(false);
   const [dashboard,setDashboard] = useState<Dashboard | null>(null);
@@ -22,12 +42,63 @@ export default function PawShield() {
   const [notice,setNotice] = useState("");
   const [busy,setBusy] = useState(false);
 
+  const [step,setStep] = useState(0);
+  const [signupRole,setSignupRole] = useState<AccountView>("reporter");
+  const [pendingUsername,setPendingUsername] = useState("");
+  const [manualConfirmation,setManualConfirmation] = useState(false);
+  const [coords,setCoords] = useState({latitude:"",longitude:""});
+  const [area,setArea] = useState("");
+  const [receipts,setReceipts] = useState<Receipt[]>([]);
+  const [contact,setContact] = useState<{name?: string;contact?: string}>({});
+  const [profile,setProfile] = useState<Profile>({});
+  const [taskTab,setTaskTab] = useState<"ongoing" | "history">("ongoing");
+
+  function remember(receipt: Receipt) {
+    const next = [receipt,...receipts.filter((item)=>item.id!==receipt.id)].slice(0,30);
+    setReceipts(next);
+    try {localStorage.setItem("pawshield-reports",JSON.stringify(next));} catch {}
+  }
+
+  function locate(profile = false) {
+    void run(async ()=>{
+      const position = await devicePosition();
+      setCoords({latitude:String(position.latitude),longitude:String(position.longitude)});
+      if (!profile && window.PAWSHIELD_CONFIG?.auth) {
+        const result = await api<{area:string}>("location/area",undefined,null,"POST",position);
+        if (result.area) setArea(result.area);
+        else setNotice("Coordinates saved. Enter your area to complete the report.");
+      }
+    });
+  }
+
+  async function uploadPhoto(file: File, path: string, role?: Role, extra: object = {}) {
+    if (!["image/jpeg","image/png","image/webp"].includes(file.type) || file.size > 5*1024*1024) {
+      throw Error("Choose a JPEG, PNG or WebP photo up to 5 MB.");
+    }
+    const upload = await api<Upload>(path,role,session,"POST",{...extra,content_type:file.type});
+    const form = new FormData();
+    Object.entries(upload.fields).forEach(([key,value])=>form.append(key,value));
+    form.append("file",file);
+    if (!(await fetch(upload.url,{method:"POST",body:form})).ok) throw Error("Photo upload failed.");
+    return upload.object_key;
+  }
+
   async function run(work: () => Promise<void>) {
     setBusy(true);
     setNotice("");
     try { await work(); }
     catch (error) { setNotice(error instanceof Error ? error.message : "Something went wrong."); }
     finally { setBusy(false); }
+  }
+
+  async function openVolunteer(user: Session | null) {
+    if (window.PAWSHIELD_CONFIG?.auth && user) {
+      const details = await api<Profile>("volunteers/profile","reporter",user);
+      setProfile(details);
+      setCoords({latitude:details.location?.[0]?.toString() ?? "",longitude:details.location?.[1]?.toString() ?? ""});
+      if (!user.groups.includes("volunteer")) {setTasks([]);setView("volunteer");return;}
+    }
+    await load("volunteer",user);
   }
 
   async function load(role: Role, user: Session | null) {
@@ -45,6 +116,7 @@ export default function PawShield() {
   }
 
   useEffect(()=>{
+    try {setReceipts(JSON.parse(localStorage.getItem("pawshield-reports") || "[]"));} catch {}
     const auth = window.PAWSHIELD_CONFIG?.auth;
     if (!auth) return;
     setCloud(true);
@@ -53,18 +125,72 @@ export default function PawShield() {
     void run(async ()=>{
       const result = await finishSignIn(auth,query);
       setSession(result.session);
-      if (!result.session.groups.includes(result.role)) throw Error("This account does not have access to that role.");
+      if (result.role === "reporter") {setView("report");return;}
+      if (result.role === "volunteer") {await openVolunteer(result.session);return;}
+      if (!result.session.groups.includes(result.role)) throw Error("A coordinator invitation is required for this workspace.");
       await load(result.role,result.session);
     });
   },[]);
 
   function open(next: View) {
-    if (next === "report") { setView(next); setNotice(""); return; }
+    if (next === "report" || next === "home" || next === "track" || next === "signup") { setView(next); setNotice(""); return; }
     void run(async ()=>{
       const auth = window.PAWSHIELD_CONFIG?.auth;
       if (auth && (!session || session.expires <= Date.now())) return signIn(auth,next);
-      if (auth && !session?.groups.includes(next)) throw Error("Sign out before choosing another account.");
+      if (next === "volunteer") {await openVolunteer(session);return;}
+      if (auth && !session?.groups.includes(next)) {
+        throw Error("A coordinator invitation is required for this workspace.");
+      }
       await load(next,session);
+    });
+  }
+
+  function account(create = false, role: AccountView = "reporter") {
+    const auth = window.PAWSHIELD_CONFIG?.auth;
+    if (!auth) return;
+    if (create) {
+      setSignupRole(role);
+      setPendingUsername("");
+      setManualConfirmation(false);
+      open("signup");
+    } else {
+      void run(()=>signIn(auth,role));
+    }
+  }
+
+  function submitAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    void run(async ()=>{
+      const result = await api<{confirmed:boolean}>("accounts/signup",undefined,null,"POST",{
+        username:fields.get("username"),email:fields.get("email"),password:fields.get("password"),
+      });
+      if (result.confirmed) {account(false,signupRole);return;}
+      setPendingUsername(String(fields.get("username")));
+      setNotice("Cognito sent a confirmation code to your email.");
+    });
+  }
+
+  function confirmAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    void run(async ()=>{
+      await api("accounts/confirm",undefined,null,"POST",{
+        username:pendingUsername || fields.get("username"),code:fields.get("code"),
+      });
+      account(false,signupRole);
+    });
+  }
+
+  function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    void run(async ()=>{
+      const result = await api<{verified:boolean}>("volunteers/profile","reporter",session,"PUT",{
+        display_name:fields.get("name"),latitude:Number(fields.get("latitude")),longitude:Number(fields.get("longitude")),
+        contact:fields.get("contact"),share_contact:fields.has("share"),available:fields.has("available"),
+      });
+      setNotice(result.verified ? "Volunteer profile saved." : "Profile saved. An administrator must approve volunteer access before you can receive assignments.");
     });
   }
 
@@ -72,12 +198,27 @@ export default function PawShield() {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     void run(async ()=>{
-      const result = await api<{id:string}>("cases",undefined,null,"POST",{
+      const file = fields.get("photo");
+      if (file instanceof File && file.size && (!["image/jpeg","image/png","image/webp"].includes(file.type) || file.size > 5*1024*1024)) throw Error("Choose a JPEG, PNG or WebP photo up to 5 MB.");
+      const result = await api<{id:string; reporter_access?:string}>("cases",undefined,null,"POST",{
         species: fields.get("species"), area: fields.get("area"), count:Number(fields.get("count")),
         latitude:Number(fields.get("latitude")), longitude:Number(fields.get("longitude")),
-        observations:fields.get("observations"), flags:fields.get("flag") ? [fields.get("flag")] : [],
+        requested_help:fields.get("requested_help"), observations:fields.get("observations"), flags:fields.get("flag") ? [fields.get("flag")] : [],
       });
       setTracking(result.id);
+      setContact({});
+      remember({...result,area:String(fields.get("area"))});
+      setView("track");
+      if (file instanceof File && file.size && result.reporter_access) {
+        try {
+          const proof = {reporter_access:result.reporter_access};
+          const key = await uploadPhoto(file,"cases/"+result.id+"/photo-upload",undefined,proof);
+          await api("cases/"+result.id+"/photo",undefined,null,"POST",{...proof,object_key:key});
+        } catch {
+          setNotice("Report saved. Photo upload failed. Your report is still in tracking.");
+          return;
+        }
+      }
       setNotice("Report saved. Tracking code: " + result.id);
     });
   }
@@ -85,8 +226,14 @@ export default function PawShield() {
   function track(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(async ()=>{
-      const result = await api<{status:string}>("cases/"+encodeURIComponent(tracking.trim()));
+      const code = tracking.trim();
+      setContact({});
+      const result = await api<{status:string}>("cases/"+encodeURIComponent(code));
       setNotice("Current status: " + stateLabel(result.status));
+      const receipt = receipts.find((item)=>item.id===code);
+      if (receipt?.reporter_access && ["accepted","pending_verification"].includes(result.status)) {
+        setContact(await api("cases/"+encodeURIComponent(code)+"/contact",undefined,null,"POST",{reporter_access:receipt.reporter_access}));
+      }
     });
   }
 
@@ -122,44 +269,89 @@ export default function PawShield() {
     <Button disabled={busy} variant={secondary ? "outline" : "default"} onClick={()=>void run(work)}>{name}</Button>;
 
   return <main className="mx-auto max-w-6xl px-4 pb-12 sm:px-8">
-    <header className="flex items-center justify-between gap-3 py-5">
-      <a href="/" className="font-bold tracking-tight">PawShield AI</a>
+    <header className="site-header">
+      <button className="wordmark" onClick={()=>open("home")}>PawShield<span> ShelterGrid</span></button>
       {session ? <div className="flex items-center gap-3"><span className="hidden text-sm sm:inline">{session.username}</span>
         <Button variant="outline" onClick={()=>{const auth=window.PAWSHIELD_CONFIG?.auth;if(auth)signOut(auth);}}>Sign out</Button></div>
-        : <span className="text-sm text-muted-foreground">{cloud ? "AWS demo" : "Local demo"} · Jaipur</span>}
+        : cloud && <div className="flex gap-2"><AstryxButton label="Sign in" onClick={()=>account()} /><AstryxButton label="Create account" variant="primary" onClick={()=>account(true)} /></div>}
     </header>
-    <section className="grid gap-6 rounded-3xl bg-[#163b30] p-7 text-white sm:p-12 md:grid-cols-[1.25fr_1fr] md:items-center">
-      <div><p className="mb-3 text-sm font-semibold text-accent">ShelterGrid</p>
-        <h1 className="max-w-[13ch] font-serif text-4xl leading-[.98] tracking-tight sm:text-6xl">Winter care for street animals</h1>
-        <p className="mt-4 max-w-md text-[#dcebe0]">Report an animal in need, match a shelter kit, and follow the delivery through verification.</p></div>
-      <iframe className="aspect-[4/3] w-full rounded-xl bg-card" src="/winter-shelter.html" title="Interactive winter shelter" loading="lazy" />
-    </section>
-    <nav className="my-5 flex flex-wrap gap-2 border-b border-border pb-4" aria-label="Workspaces">
-      {(["report","coordinator","volunteer"] as const).map((entry)=>
+    {view==="home" && <>
+      <section className="landing-stage">
+        <div className="landing-copy"><h1>Warmth within reach.</h1>
+          <p>Connect street animals in need with nearby volunteers and shelter supplies.</p>
+          <div className="flex flex-wrap gap-2"><Button onClick={()=>open("report")}>Report an animal</Button><Button variant="outline" onClick={()=>open("track")}>Track a report</Button></div>
+        </div>
+        <iframe className="shelter-stage" src="/winter-shelter.html" title="Interactive winter shelter" />
+      </section>
+      <section className="journey" aria-labelledby="journey-title">
+        <h2 id="journey-title">How a report becomes help</h2>
+        <div className="journey-steps" aria-label="Explore the workflow">
+          {journey.map((item,index)=><button key={item.title} aria-pressed={step===index} onClick={()=>setStep(index)}>{item.title}</button>)}
+        </div>
+        <p>{journey[step].detail}</p>
+        <Button variant="outline" onClick={()=>open((["report","coordinator","track"] as const)[step])}>{step===0?"Open report form":journey[step].action}</Button>
+      </section>
+      <section className="role-links" aria-label="Team sign-in">
+        <div><h2>Have a team account?</h2><p>Open your workspace to coordinate cases or manage deliveries.</p></div>
+        <div className="flex flex-wrap gap-2"><AstryxButton label="Coordinator sign-in" onClick={()=>open("coordinator")} />
+          <AstryxButton label="Volunteer sign-in" onClick={()=>open("volunteer")} />
+          {cloud && !session && <Button variant="outline" onClick={()=>account(true,"volunteer")}>Create volunteer account</Button>}</div>
+      </section>
+    </>}
+    {view!=="home" && <nav className="workspace-nav" aria-label="Workspaces">
+      {(["report","track","coordinator","volunteer"] as const).map((entry)=>
         <Button key={entry} variant={view===entry?"secondary":"outline"} aria-pressed={view===entry} disabled={busy} onClick={()=>open(entry)}>
-          {{report:"Report & track",coordinator:"Coordinator",volunteer:"Volunteer"}[entry]}
+          {{report:"Report",track:"Tracking",coordinator:"Coordinator",volunteer:"Volunteer"}[entry]}
         </Button>)}
-    </nav>
-    <div role="status" className={notice || busy ? "mb-4 break-words rounded-lg bg-[#f5e4bd] p-3" : ""}>{busy ? "Working…" : notice}</div>
-    {view==="report" && <div className="grid items-start gap-4 md:grid-cols-[1.7fr_1fr]">
+    </nav>}
+    <div role="status" className={notice || busy ? "mb-4 break-words rounded-lg bg-notice p-3" : ""}>{busy ? "Working…" : notice}</div>
+    {view==="signup" && <Card className="mx-auto max-w-xl">
+      <h2 className={title}>{pendingUsername || manualConfirmation ? "Confirm your account" : signupRole==="volunteer" ? "Create a volunteer account" : "Create a PawShield account"}</h2>
+      {pendingUsername || manualConfirmation
+        ? <form onSubmit={confirmAccount} className="mt-4 grid gap-4">
+          <label>Username<Input name="username" defaultValue={pendingUsername} readOnly={Boolean(pendingUsername)} required /></label>
+          <label>Email confirmation code<Input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required /></label>
+          <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy}>Confirm and sign in</Button>
+            <Button variant="outline" onClick={()=>account(false,signupRole)}>Already confirmed? Sign in</Button></div>
+        </form>
+        : <form onSubmit={submitAccount} className="mt-4 grid gap-4">
+          <label>Username<Input name="username" minLength={3} maxLength={50} autoComplete="username" required /></label>
+          <label>Email<Input name="email" type="email" autoComplete="email" required /></label>
+          <label>Password<Input name="password" type="password" minLength={8} autoComplete="new-password" required /></label>
+          <p>Use uppercase and lowercase letters, a number, and a symbol.</p>
+          <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy}>Create account and send code</Button>
+            <Button variant="outline" onClick={()=>setManualConfirmation(true)}>Enter a confirmation code</Button>
+            <Button variant="outline" onClick={()=>open("report")}>Continue as guest</Button></div>
+        </form>}
+    </Card>}
+    {view==="report" && <div className="max-w-2xl">
       <Card><h2 className={title}>Report an animal</h2><form onSubmit={report} className="mt-4 grid gap-4">
         <div className="grid grid-cols-2 gap-3">
           <label>Animal<select name="species" className={fieldClass}><option value="dog">Dog</option><option value="cat">Cat</option><option value="other">Other</option></select></label>
           <label>Animal count<Input name="count" type="number" min={1} max={100} defaultValue={1} required /></label>
         </div>
-        <label>Approximate area<Input name="area" minLength={2} maxLength={100} placeholder="Neighbourhood or landmark" required /></label>
+        <label>Approximate area<Input name="area" minLength={2} maxLength={100} placeholder="Neighbourhood or landmark" value={area} onChange={(event)=>setArea(event.target.value)} required /></label>
+        <div><Button variant="outline" disabled={busy} onClick={()=>locate()}>Use my location</Button></div>
         <div className="grid grid-cols-2 gap-3">
-          <label>Private latitude<Input name="latitude" type="number" min={-90} max={90} step="any" defaultValue="26.918" required /></label>
-          <label>Private longitude<Input name="longitude" type="number" min={-180} max={180} step="any" defaultValue="75.805" required /></label>
+          <label>Private latitude<Input name="latitude" type="number" min={-90} max={90} step="any" value={coords.latitude} onChange={(event)=>setCoords({...coords,latitude:event.target.value})} required /></label>
+          <label>Private longitude<Input name="longitude" type="number" min={-180} max={180} step="any" value={coords.longitude} onChange={(event)=>setCoords({...coords,longitude:event.target.value})} required /></label>
         </div>
         <label>Observed condition<select name="flag" className={fieldClass}><option value="">Unknown</option><option value="exposed">Exposed to cold</option><option value="wet">Wet</option><option value="no_shelter">No shelter observed</option><option value="needs_human_review">Needs human review</option></select></label>
+        <label>Help needed<select name="requested_help" className={fieldClass}><option value="unsure">Not sure</option><option value="shelter_kit">Shelter kit</option><option value="bedding">Bedding</option><option value="food_water">Food or water</option><option value="welfare_check">Welfare check</option></select></label>
+        {cloud && <label>Optional report photo<Input type="file" name="photo" accept="image/jpeg,image/png,image/webp" /></label>}
         <label>Observations<textarea name="observations" maxLength={1000} rows={3} className={fieldClass} /></label>
         <Button type="submit" className="justify-self-start" disabled={busy}>Submit report</Button>
       </form></Card>
+    </div>}
+    {view==="track" && <div className="grid gap-4 md:grid-cols-2">
       <Card><h2 className={title}>Track a case</h2><form onSubmit={track} className="mt-4 grid gap-4">
         <label>Tracking code<Input name="tracking" value={tracking} onChange={(event)=>setTracking(event.target.value)} required /></label>
         <Button type="submit" variant="outline" className="justify-self-start" disabled={busy}>Check status</Button>
-      </form></Card>
+      </form>{contact.contact && <p className="mt-4"><strong>{contact.name}</strong><br/><a className="underline" href={(contact.contact.includes("@")?"mailto:":"tel:")+encodeURIComponent(contact.contact)}>{contact.contact}</a></p>}</Card>
+      <Card><h2 className={title}>Reports on this device</h2>
+        {!receipts.length && <p className="mt-3">Reports you submit appear here.</p>}
+        <ul className="mt-3 grid gap-2">{receipts.map((receipt)=><li key={receipt.id}><Button variant="outline" onClick={()=>{setTracking(receipt.id);setContact({});setNotice("");}}>{receipt.area}</Button></li>)}</ul>
+      </Card>
     </div>}
     {view==="coordinator" && dashboard && <section className="grid gap-4">
       <h2 className={title}>Coordinator dashboard</h2>
@@ -174,6 +366,7 @@ export default function PawShield() {
         return <Card key={item.id} className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{item.area} · {item.species}</h3>{badge(item.status)}</div>
           <p className="text-sm text-muted-foreground">Priority score {item.urgency}</p>
+          {item.requested_help && item.requested_help!=="unsure" && <p>Requested help: {item.requested_help.replaceAll("_"," ")}</p>}
           {item.observations && <p className="break-words">{item.observations}</p>}
           {task?.notes && <p className="break-words">{task.notes}</p>}
           <div className="flex flex-wrap gap-2">
@@ -187,6 +380,10 @@ export default function PawShield() {
               setMatches((current)=>({...current,[item.id]:result}));
             })}
             {!cloud && item.status==="offered" && action("Replace expired offer",()=>mutate("assignments","coordinator",{case_id:item.id}),true)}
+            {Boolean(item.report_photo) && action("View report photo",async()=>{
+              const {url}=await api<{url:string}>("cases/"+item.id+"/photo","coordinator",session);
+              location.assign(url);
+            },true)}
             {task?.object_key && action("Get evidence photo",async()=>{
               const {url}=await api<{url:string}>("evidence/"+task.id+"/download","coordinator",session);
               location.assign(url);
@@ -197,9 +394,9 @@ export default function PawShield() {
           {match && <section className="grid gap-3 border-t border-border pt-3">
             <h4 className="font-semibold">ShelterGrid matches</h4>
             {!match.ranked.length && <p>No feasible matches for this case.</p>}
-            {match.ranked.map((candidate)=><div key={candidate.resource_id+" "+candidate.volunteer_id} className="grid gap-2 rounded-xl bg-[#eef4e5] p-4">
+            {[...match.ranked].sort((a,b)=>(a.proximity_km ?? a.distance_km)-(b.proximity_km ?? b.distance_km) || b.score-a.score).map((candidate)=><div key={candidate.resource_id+" "+candidate.volunteer_id} className="grid gap-2 rounded-xl bg-match p-4">
               <strong>{candidate.resource_id} · {Math.round(candidate.score*100)}/100</strong>
-              <p className="break-all text-sm">{candidate.volunteer_id} · {candidate.distance_km} km · {candidate.quantity} units</p>
+              <p className="break-all text-sm">{candidate.volunteer_name || candidate.volunteer_id} / {candidate.proximity_km ?? candidate.distance_km} km from report / {candidate.distance_km} km via pickup / {candidate.quantity} units</p>
               <details><summary className="cursor-pointer">Score breakdown</summary>
                 {Object.entries(candidate.components).map(([key,value])=><p key={key} className="capitalize">{key} {Math.round(value*100)}%</p>)}
                 {candidate.notes?.map((note)=><p key={note}>{note}</p>)}
@@ -215,14 +412,31 @@ export default function PawShield() {
     </section>}
     {view==="volunteer" && <section className="grid gap-4">
       <h2 className={title}>My volunteer tasks</h2>
-      {!tasks.length && <Card>No assignments yet.</Card>}
-      {tasks.map((task)=><Card key={task.id} className="grid gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{task.area}</h3>{badge(task.status)}</div>
-        {task.status==="offered" && <>
+      {cloud && session && <Card><h3 className="font-semibold">Volunteer profile</h3>
+        <form onSubmit={saveProfile} className="mt-3 grid gap-3">
+          <label>Name shown on assignments<Input name="name" defaultValue={profile.display_name} required minLength={2} maxLength={80} /></label>
+          <label>Optional phone or email<Input name="contact" defaultValue={profile.contact} maxLength={120} /></label>
+          <label><input name="share" type="checkbox" defaultChecked={profile.share_contact} /> Share contact with the reporter while my assignment is active</label>
+          <label><input name="available" type="checkbox" defaultChecked={profile.availability !== 0} /> Available for assignments</label>
+          <div><Button variant="outline" disabled={busy} onClick={()=>locate(true)}>Use my location</Button></div>
+          <div className="grid grid-cols-2 gap-3">
+            <label>Private latitude<Input name="latitude" type="number" min={-90} max={90} step="any" value={coords.latitude} onChange={(event)=>setCoords({...coords,latitude:event.target.value})} required /></label>
+            <label>Private longitude<Input name="longitude" type="number" min={-180} max={180} step="any" value={coords.longitude} onChange={(event)=>setCoords({...coords,longitude:event.target.value})} required /></label>
+          </div>
+          <div><Button type="submit" disabled={busy}>Save volunteer profile</Button></div>
+        </form>
+      </Card>}
+      <div className="flex gap-2" aria-label="Task filters">{(["ongoing","history"] as const).map((tab)=><Button key={tab} variant={taskTab===tab?"secondary":"outline"} aria-pressed={taskTab===tab} onClick={()=>setTaskTab(tab)}>{tab==="ongoing"?"Ongoing":"History"}</Button>)}</div>
+      {!tasks.some((task)=>activeTask(task)===(taskTab==="ongoing")) && <Card>{taskTab==="ongoing"?"No ongoing assignments.":"No past assignments."}</Card>}
+      {tasks.filter((task)=>activeTask(task)===(taskTab==="ongoing")).map((task)=><Card key={task.id} className="grid gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{task.area}</h3>{badge(task.status==="offered"&&!activeTask(task)?"expired":task.status)}</div>
+        {task.status==="offered" && activeTask(task) && <>
           <p>Offer expires {new Date(task.expires_at*1000).toLocaleString()}</p>
           <div className="flex flex-wrap gap-2">{action("Accept",()=>mutate("assignments/"+task.id+"/accept","volunteer"))}
             {action("Decline",()=>mutate("assignments/"+task.id+"/decline","volunteer"),true)}</div>
         </>}
+        {task.location && ["accepted","pending_verification"].includes(task.status) &&
+          <p className="text-sm text-muted-foreground">Private delivery coordinates: {task.location.join(", ")}</p>}
         {task.status==="accepted" && <form onSubmit={(event)=>complete(event,task)} className="grid gap-3">
           <label>Delivery evidence notes<textarea name="notes" required maxLength={1000} rows={3} className={fieldClass} /></label>
           {cloud && <label>Optional evidence photo<Input type="file" name="photo" accept="image/jpeg,image/png,image/webp" /></label>}

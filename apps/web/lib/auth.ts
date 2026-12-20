@@ -1,4 +1,4 @@
-import type { Config, Role, Session } from "@/lib/api";
+import type { AccountView, Config, Session } from "@/lib/api";
 
 type Auth = NonNullable<Config["auth"]>;
 const pendingKey = "pawshield-oauth-request";
@@ -11,7 +11,7 @@ function callback() {
   return location.origin + "/";
 }
 
-export async function signIn(auth: Auth, role: Role) {
+export async function signIn(auth: Auth, role: AccountView) {
   const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
   const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier));
@@ -23,7 +23,7 @@ export async function signIn(auth: Auth, role: Role) {
   location.assign(auth.loginUrl + "/oauth2/authorize?" + query);
 }
 
-export async function finishSignIn(auth: Auth, query: URLSearchParams): Promise<{session: Session; role: Role}> {
+export async function finishSignIn(auth: Auth, query: URLSearchParams): Promise<{session: Session; role: AccountView}> {
   const pending = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null");
   sessionStorage.removeItem(pendingKey);
   history.replaceState(null,"",callback());
